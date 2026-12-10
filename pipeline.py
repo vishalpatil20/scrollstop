@@ -147,6 +147,10 @@ def build_autoclip_env() -> dict[str, str]:
         data_dir = (ROOT_DIR / data_dir).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
     env["AUTOCLIP_DATA_DIR"] = str(data_dir)
+    # Disable AutoClip's 1.8s brand outro watermark by default
+    branding_file = data_dir / "output-branding.json"
+    if not branding_file.exists():
+        branding_file.write_text('{"enabled": false}\n', encoding="utf-8")
 
     # Map provider-specific API keys cleanly so AutoClip CLI picks them up
     provider = env.get("LLM_PROVIDER", "gemini").strip().lower()
