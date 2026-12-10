@@ -1,0 +1,21 @@
+# Secrets & local credentials (NEVER commit!)
+.env
+data/
+**/client_secret*.json
+**/token.json
+
+# Generated media, downloads, and personal branding
+workspace/
+branding/
+
+# Python virtual environment & caches
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+
+# External repos (cloned automatically by ./install.sh)
+yt-dlp/
+autoclip/
+postiz-app/

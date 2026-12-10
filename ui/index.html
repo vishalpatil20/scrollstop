@@ -1,0 +1,1330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScrollStop Studio — AI YouTube Shorts Pipeline</title>
+  <style>
+    :root {
+      --bg: #09090b;
+      --surface: #111114;
+      --surface-2: #18181c;
+      --surface-3: #1f1f25;
+      --border: #26262e;
+      --border-strong: #34343f;
+      --text: #f5f5f7;
+      --muted: #8e8e98;
+      --accent: #e52d2d;
+      --accent-hover: #f23c3c;
+      --accent-soft: rgba(229, 45, 45, 0.12);
+      --gold: #d4af37;
+      --gold-soft: rgba(212, 175, 55, 0.12);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.12);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.12);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.12);
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(900px 420px at 85% -5%, rgba(229, 45, 45, 0.08), transparent 60%),
+        radial-gradient(700px 380px at 10% 0%, rgba(212, 175, 55, 0.04), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .shell {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 28px 22px 72px;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .logo-mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: linear-gradient(145deg, #1b1b21, #0f0f13);
+      border: 1px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    .brand h1 {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      line-height: 1.1;
+    }
+    .brand h1 span { color: var(--accent); }
+    .brand p { font-size: 12px; color: var(--muted); letter-spacing: 0.02em; margin-top: 2px; }
+
+    /* Nav Tabs */
+    .tabs {
+      display: flex;
+      gap: 4px;
+      background: var(--surface);
+      padding: 5px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+    }
+    .tab-btn {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      padding: 9px 18px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.03); }
+    .tab-btn.active {
+      background: var(--text);
+      color: #09090b;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Status Strip */
+    .status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      transition: border-color 0.15s;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--amber);
+    }
+    .pill.ok { border-color: rgba(34, 197, 94, 0.28); color: #d1fae5; }
+    .pill.ok .dot { background: var(--green); box-shadow: 0 0 8px rgba(34, 197, 94, 0.65); }
+    .pill.warn { border-color: rgba(245, 158, 11, 0.32); color: #fde68a; cursor: pointer; }
+    .pill.warn:hover { border-color: var(--amber); }
+
+    /* Cards & Grid */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      margin-bottom: 20px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+    }
+    .card h2 {
+      font-size: 16.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      margin-bottom: 5px;
+    }
+    .card-sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 20px;
+    }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
+
+    /* Metric Tiles (Health Tab) */
+    .metric-tile {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .metric-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .metric-val { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; margin: 6px 0 4px; }
+    .metric-sub { font-size: 12px; color: var(--muted); }
+    .bar-track { height: 6px; background: var(--surface-3); border-radius: 999px; overflow: hidden; margin-top: 10px; }
+    .bar-fill { height: 100%; border-radius: 999px; background: var(--text); transition: width 0.35s ease; }
+    .bar-fill.red { background: var(--accent); }
+    .bar-fill.green { background: var(--green); }
+    .bar-fill.gold { background: var(--gold); }
+
+    /* Forms */
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+    .field label { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    input[type="text"], input[type="password"], input[type="number"], input[type="url"], select, textarea {
+      width: 100%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 11px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--border-strong); background: var(--surface-3); }
+    textarea { resize: vertical; min-height: 78px; }
+
+    .url-hero {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .url-hero input { font-size: 15px; padding: 14px 16px; }
+
+    .dropzone {
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.15s;
+      margin-bottom: 18px;
+      background: rgba(255, 255, 255, 0.012);
+    }
+    .dropzone:hover, .dropzone.drag { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+
+    /* Toggle Switch */
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 16px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      margin-bottom: 14px;
+    }
+    .toggle-row strong { font-size: 14px; display: block; }
+    .toggle-row span { font-size: 12px; color: var(--muted); }
+    .switch { position: relative; width: 46px; height: 26px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider { position: absolute; inset: 0; background: #2c2c35; border-radius: 999px; cursor: pointer; transition: 0.2s; }
+    .slider:before { content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: 0.2s; }
+    .switch input:checked + .slider { background: var(--accent); }
+    .switch input:checked + .slider:before { transform: translateX(20px); }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 11px 20px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      box-shadow: 0 6px 20px rgba(229, 45, 45, 0.28);
+    }
+    .btn-primary:hover { background: var(--accent-hover); transform: translateY(-1px); }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .btn-secondary:hover { background: var(--surface-3); border-color: #525263; }
+    .btn-green {
+      background: var(--text);
+      color: #09090b;
+    }
+    .btn-green:hover { background: #e2e2e7; }
+    .btn-sm { padding: 7px 13px; font-size: 12px; border-radius: 8px; }
+
+    /* Pipeline Stepper */
+    .job-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 14px;
+    }
+    .job-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .badge-running { background: var(--gold-soft); color: #facc15; border: 1px solid rgba(212, 175, 55, 0.3); }
+    .badge-completed { background: var(--green-soft); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.3); }
+    .badge-failed { background: var(--red-soft); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.3); }
+
+    .stepper {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .step {
+      padding: 11px 13px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .step strong { display: block; color: var(--text); font-size: 13px; margin-bottom: 2px; }
+    .step.active { border-color: var(--accent); background: var(--accent-soft); }
+    .step.done { border-color: rgba(34, 197, 94, 0.35); background: var(--green-soft); }
+
+    .log-box {
+      background: #060608;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: #c4c4cf;
+      max-height: 220px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      line-height: 1.6;
+    }
+
+    /* Clips Gallery */
+    .clips-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(315px, 1fr));
+      gap: 18px;
+      margin-top: 18px;
+    }
+    .clip-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: border-color 0.15s;
+    }
+    .clip-card:hover { border-color: var(--border-strong); }
+    .clip-video-wrap {
+      background: #000;
+      aspect-ratio: 9 / 16;
+      max-height: 410px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .clip-video-wrap video { width: 100%; height: 100%; object-fit: contain; }
+    .clip-body {
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+    .clip-actions {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+      margin-top: auto;
+      padding-top: 6px;
+    }
+
+    .proc-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      margin-bottom: 8px;
+      font-size: 12.5px;
+    }
+    .proc-cmd {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 720px;
+    }
+
+    .hidden { display: none !important; }
+
+    #toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: #19191f;
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--accent);
+      color: var(--text);
+      padding: 12px 18px;
+      border-radius: 11px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      transform: translateY(12px);
+      pointer-events: none;
+      transition: all 0.2s ease;
+      z-index: 100;
+    }
+    #toast.show { opacity: 1; transform: translateY(0); }
+
+    .empty-state { text-align: center; padding: 48px 20px; color: var(--muted); }
+    .empty-state h3 { color: var(--text); margin-bottom: 6px; font-size: 15px; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <div class="logo-mark">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <polygon points="4,4 16,12 4,20" fill="#F5F5F7"/>
+            <rect x="18" y="4" width="3.5" height="16" rx="1.5" fill="#E52D2D"/>
+          </svg>
+        </div>
+        <div>
+          <h1>SCROLL<span>STOP</span></h1>
+          <p>AI Clipping Studio &middot; yt-dlp &rarr; AutoClip &rarr; YouTube Direct</p>
+        </div>
+      </div>
+      <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('create')">Create Clips</button>
+        <button class="tab-btn" onclick="switchTab('clips')">My Clips</button>
+        <button class="tab-btn" onclick="switchTab('health')">Health</button>
+        <button class="tab-btn" onclick="switchTab('settings')">Settings</button>
+      </div>
+    </header>
+
+    <!-- Live System Health Strip -->
+    <div class="status-strip" id="healthStrip">
+      <span class="pill"><span class="dot"></span>Checking pipeline...</span>
+    </div>
+
+    <!-- ==================== TAB 1: CREATE CLIPS ==================== -->
+    <section id="tab-create">
+      <div class="card">
+        <h2>Turn Any YouTube Video Into Shorts</h2>
+        <p class="card-sub">Paste a YouTube link or drop a local MP4. ScrollStop downloads it, finds the best moments with AI, burns captions + your top banner, writes viral SEO tags, and uploads straight to YouTube.</p>
+
+        <div class="url-hero">
+          <input type="url" id="sourceUrl" placeholder="Paste YouTube URL (e.g. https://www.youtube.com/watch?v=...)" />
+          <button class="btn btn-primary" id="startBtn" onclick="startPipeline()">Start Clipping</button>
+        </div>
+
+        <div class="dropzone" id="dropzone" onclick="document.getElementById('localFile').click()">
+          <input type="file" id="localFile" accept="video/mp4,video/*" class="hidden" onchange="onFilePicked(this)" />
+          <span id="dropzoneText">Or click / drag &amp; drop a local <strong>.mp4</strong> video here</span>
+        </div>
+
+        <div class="grid-3">
+          <div class="field">
+            <label>Target Platform</label>
+            <select id="platform">
+              <option value="youtube_shorts">YouTube Shorts (9:16)</option>
+              <option value="tiktok">TikTok (9:16)</option>
+              <option value="instagram_reels">Instagram Reels (9:16)</option>
+              <option value="youtube_long">YouTube Long (16:9)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Framing Style</label>
+            <select id="portraitStyle">
+              <option value="auto">Auto (Smart Framing)</option>
+              <option value="interview">Interview</option>
+              <option value="podcast">Podcast</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>AI Clipping Focus (Optional)</label>
+            <input type="text" id="instruction" placeholder="e.g. Funniest reactions, bold hot takes..." />
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <strong>Auto-Upload to YouTube after clipping</strong>
+            <span>Leave off to preview, edit titles &amp; tags in "My Clips" before uploading.</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="autoPublish" onchange="togglePublishOptions()" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="grid-3 hidden" id="publishOptions">
+          <div class="field">
+            <label>Upload Target</label>
+            <select id="publishTarget">
+              <option value="youtube">Direct to YouTube (No Docker)</option>
+              <option value="postiz">Postiz (Multi-Platform)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Upload Mode</label>
+            <select id="publishMode">
+              <option value="schedule">Auto-Schedule on YouTube</option>
+              <option value="now">Upload Immediately</option>
+              <option value="draft">Postiz Draft</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Visibility / Spacing (Hrs)</label>
+            <div style="display:flex; gap:8px;">
+              <select id="visibility">
+                <option value="private">Private</option>
+                <option value="unlisted">Unlisted</option>
+                <option value="public">Public</option>
+              </select>
+              <input type="number" id="intervalHours" value="4" min="1" max="168" title="Hours between scheduled Shorts" style="width:88px;" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active & Recent Jobs -->
+      <div class="card">
+        <h2>Pipeline Activity</h2>
+        <p class="card-sub">Live progress for running and recent clipping jobs.</p>
+        <div id="jobsList">
+          <div class="empty-state">
+            <h3>No jobs running yet</h3>
+            <p>Paste a YouTube URL above and click <strong>Start Clipping</strong>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: MY CLIPS ==================== -->
+    <section id="tab-clips" class="hidden">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+          <div>
+            <h2>Generated Clips Library</h2>
+            <p class="card-sub" style="margin-bottom:0;">Preview your 9:16 Shorts, optimize titles/hashtags, add your ScrollStop top banner, and upload straight to YouTube.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" onclick="loadProjects()">Refresh</button>
+        </div>
+      </div>
+      <div id="projectsContainer"></div>
+    </section>
+
+    <!-- ==================== TAB 3: HEALTH ==================== -->
+    <section id="tab-health" class="hidden">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
+          <div>
+            <h2>System &amp; Pipeline Health</h2>
+            <p class="card-sub" style="margin-bottom:0;">Live view of your services, active background work, disk/RAM usage, and AI token consumption.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" onclick="loadHealthTab()">Refresh Now</button>
+        </div>
+
+        <!-- System Resource Tiles -->
+        <div class="grid-4" id="sysMetricsGrid" style="margin-bottom:20px;">
+          <div class="metric-tile">
+            <div class="metric-label">Active Jobs</div>
+            <div class="metric-val" id="m_active_jobs">0</div>
+            <div class="metric-sub" id="m_active_sub">Idle</div>
+          </div>
+          <div class="metric-tile">
+            <div class="metric-label">CPU Load</div>
+            <div class="metric-val" id="m_cpu">--</div>
+            <div class="metric-sub">Live processor usage</div>
+            <div class="bar-track"><div class="bar-fill red" id="b_cpu" style="width:0%"></div></div>
+          </div>
+          <div class="metric-tile">
+            <div class="metric-label">Memory (RAM)</div>
+            <div class="metric-val" id="m_ram">--</div>
+            <div class="metric-sub" id="m_ram_sub">Checking...</div>
+            <div class="bar-track"><div class="bar-fill gold" id="b_ram" style="width:0%"></div></div>
+          </div>
+          <div class="metric-tile">
+            <div class="metric-label">Free Disk Space</div>
+            <div class="metric-val" id="m_disk">--</div>
+            <div class="metric-sub" id="m_disk_sub">Checking...</div>
+            <div class="bar-track"><div class="bar-fill green" id="b_disk" style="width:0%"></div></div>
+          </div>
+        </div>
+
+        <!-- AI Usage & Tools Grid -->
+        <div class="grid-2">
+          <div class="metric-tile">
+            <div class="metric-label">Pipeline Components</div>
+            <div id="healthComponentsList" style="margin-top:12px; display:flex; flex-direction:column; gap:8px; font-size:13px;"></div>
+          </div>
+          <div class="metric-tile">
+            <div class="metric-label">Total AI Token Usage &amp; Quotas</div>
+            <div id="aiUsageBox" style="margin-top:12px; font-size:13px; color:var(--muted); line-height:1.9;">
+              Loading AI token stats...
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Running Processes -->
+      <div class="card">
+        <h2>What Is Running Right Now</h2>
+        <p class="card-sub">Live background workers (`yt-dlp`, `autoclip`, `ffmpeg`) currently executing on your machine.</p>
+        <div id="activeProcsList">
+          <div class="empty-state" style="padding:22px;">No background workers currently active.</div>
+        </div>
+      </div>
+
+      <!-- Live AutoClip Engine Logs -->
+      <div class="card">
+        <h2>Live Engine Log</h2>
+        <p class="card-sub">Most recent output from active jobs and AutoClip's engine (`cli.log`).</p>
+        <div class="log-box" id="healthLogBox" style="max-height:340px;">Waiting for logs...</div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: SETTINGS ==================== -->
+    <section id="tab-settings" class="hidden">
+      <div class="card">
+        <h2>1. AI Model &amp; Branding Settings</h2>
+        <p class="card-sub">Configure your AI provider for highlight detection &amp; SEO tags, plus your automatic ScrollStop top banner.</p>
+        <div class="grid-2">
+          <div class="field">
+            <label>AI Provider</label>
+            <select id="cfg_LLM_PROVIDER" onchange="onProviderChange()">
+              <option value="gemini">Google Gemini</option>
+              <option value="openai">OpenAI (or Compatible)</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="dashscope">DashScope (Qwen)</option>
+              <option value="ollama">Ollama (Free Local Offline)</option>
+              <option value="lmstudio">LM Studio (Free Local Offline)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Model Name</label>
+            <input type="text" id="cfg_API_MODEL_NAME" placeholder="e.g. gemini-3.5-flash-lite" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label id="apiKeyLabel">Gemini API Key</label>
+            <input type="password" id="cfg_ACTIVE_API_KEY" placeholder="Paste your API key here" />
+          </div>
+          <div class="field">
+            <label>Custom Base URL (Optional / Ollama)</label>
+            <input type="text" id="cfg_OPENAI_BASE_URL" placeholder="e.g. http://localhost:11434/v1" />
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="field">
+            <label>Top Banner Brand Name</label>
+            <input type="text" id="cfg_BRAND_NAME" placeholder="SCROLLSTOP" />
+          </div>
+          <div class="field">
+            <label>Auto Top Banner on New Clips</label>
+            <select id="cfg_BRAND_BANNER_ENABLED">
+              <option value="true">Enabled (Recommended)</option>
+              <option value="false">Disabled</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Default YouTube Visibility</label>
+            <select id="cfg_YOUTUBE_VISIBILITY">
+              <option value="private">Private</option>
+              <option value="unlisted">Unlisted</option>
+              <option value="public">Public</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>Banner Duration (Seconds, 0 = Full Clip)</label>
+            <input type="number" id="cfg_BRAND_BANNER_DURATION" value="0" min="0" max="60" />
+          </div>
+          <div class="field">
+            <label>Subtitle Languages (yt-dlp)</label>
+            <input type="text" id="cfg_YTDLP_SUB_LANGS" placeholder="en,en-US" />
+          </div>
+        </div>
+        <div style="margin-top:8px; display:flex; gap:10px;">
+          <button class="btn btn-primary" onclick="saveSettings()">Save AI &amp; General Settings</button>
+          <button class="btn btn-secondary" onclick="loadHealth()">Re-Test Connection</button>
+        </div>
+      </div>
+
+      <!-- Direct YouTube Upload Setup -->
+      <div class="card" style="border-color: rgba(229, 45, 45, 0.35);">
+        <h2>2. Direct YouTube Upload (Free &middot; No Docker)</h2>
+        <p class="card-sub">Upload &amp; natively schedule Shorts directly to your YouTube channel using YouTube Data API v3 (6 free uploads/day).</p>
+
+        <div id="ytStatusBox" class="toggle-row" style="margin-bottom:16px;">
+          <div>
+            <strong id="ytStatusTitle">Checking YouTube connection...</strong>
+            <span id="ytStatusSub">Upload your Google OAuth client_secret.json below, then click Connect YouTube.</span>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-primary btn-sm" id="ytConnectBtn" onclick="connectYouTube()">Connect YouTube</button>
+            <button class="btn btn-secondary btn-sm hidden" id="ytDisconnectBtn" onclick="disconnectYouTube()">Disconnect</button>
+          </div>
+        </div>
+
+        <div class="dropzone" onclick="document.getElementById('ytSecretFile').click()" style="margin-bottom:12px;">
+          <input type="file" id="ytSecretFile" accept=".json,application/json" class="hidden" onchange="uploadClientSecret(this)" />
+          <span id="ytSecretLabel">Step 1: Click here to upload your Google OAuth <strong>client_secret.json</strong></span>
+        </div>
+
+        <details style="font-size:13px; color:var(--muted); margin-top:8px;">
+          <summary style="cursor:pointer; color:var(--text); font-weight:600;">How to get client_secret.json in 2 minutes (Free)</summary>
+          <ol style="margin:10px 0 0 20px; line-height:1.8;">
+            <li>Open <strong>console.cloud.google.com</strong> (same Google account) &rarr; select or create a project.</li>
+            <li>Go to <strong>APIs &amp; Services &rarr; Library</strong> &rarr; search <strong>YouTube Data API v3</strong> &rarr; click <strong>Enable</strong>.</li>
+            <li>Go to <strong>Google Auth Platform &rarr; Audience</strong> &rarr; External &rarr; add your Gmail as a <strong>Test user</strong>.</li>
+            <li>Go to <strong>Clients &rarr; Create client &rarr; Web application</strong>.</li>
+            <li>Under <strong>Authorized redirect URIs</strong>, add: <code>http://localhost:8765/api/youtube/oauth-callback</code></li>
+            <li>Click <strong>Download JSON</strong>, upload it in Step 1 above, then click <strong>Connect YouTube</strong>!</li>
+          </ol>
+        </details>
+      </div>
+
+      <!-- Optional Postiz Settings -->
+      <details class="card" style="padding:18px 24px;">
+        <summary style="cursor:pointer; font-size:14.5px; font-weight:700;">3. Postiz Settings (Optional &mdash; only for TikTok / Instagram / Postiz Cloud)</summary>
+        <div style="margin-top:16px;">
+          <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="setPostizPreset('local')">Use Local Docker (localhost:4007)</button>
+            <button class="btn btn-secondary btn-sm" onclick="setPostizPreset('cloud')">Use Postiz Cloud (api.postiz.com)</button>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label>Postiz Public API URL</label>
+              <input type="text" id="cfg_POSTIZ_API_URL" placeholder="http://localhost:4007/api/public/v1" />
+            </div>
+            <div class="field">
+              <label>Postiz API Key</label>
+              <input type="password" id="cfg_POSTIZ_API_KEY" placeholder="Paste Postiz API key" />
+            </div>
+          </div>
+          <div class="grid-2" style="align-items:end;">
+            <div class="field">
+              <label>Postiz Channel</label>
+              <select id="cfg_POSTIZ_CHANNEL_SELECT" onchange="document.getElementById('cfg_POSTIZ_YOUTUBE_INTEGRATION_ID').value = this.value">
+                <option value="">Click "Fetch My Channels" to load...</option>
+              </select>
+            </div>
+            <div class="field">
+              <button class="btn btn-secondary" onclick="fetchChannels()">Fetch My Channels from Postiz</button>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label>Selected Integration ID</label>
+              <input type="text" id="cfg_POSTIZ_YOUTUBE_INTEGRATION_ID" placeholder="Auto-filled above" />
+            </div>
+            <div class="field">
+              <label>Default Postiz Mode</label>
+              <select id="cfg_POSTIZ_PUBLISH_MODE">
+                <option value="draft">Draft</option>
+                <option value="schedule">Schedule</option>
+                <option value="now">Publish Now</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="saveSettings()">Save Postiz Settings</button>
+        </div>
+      </details>
+    </section>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    let currentSettings = {};
+    let selectedFile = null;
+    let activeTab = "create";
+
+    const PROVIDER_KEY_MAP = {
+      gemini: { key: "API_GEMINI_API_KEY", label: "Gemini API Key", defaultModel: "gemini-3.5-flash-lite" },
+      openai: { key: "API_OPENAI_API_KEY", label: "OpenAI API Key", defaultModel: "gpt-4o-mini" },
+      deepseek: { key: "API_DEEPSEEK_API_KEY", label: "DeepSeek API Key", defaultModel: "deepseek-chat" },
+      dashscope: { key: "API_DASHSCOPE_API_KEY", label: "DashScope API Key", defaultModel: "qwen-plus" },
+      ollama: { key: null, label: "No API Key Needed (Local Ollama)", defaultModel: "qwen2.5:7b" },
+      lmstudio: { key: null, label: "No API Key Needed (LM Studio)", defaultModel: "qwen2.5-7b-instruct" },
+    };
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 3200);
+    }
+
+    function switchTab(name) {
+      activeTab = name;
+      ["create", "clips", "health", "settings"].forEach((t, i) => {
+        document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== name);
+        document.querySelectorAll(".tab-btn")[i].classList.toggle("active", t === name);
+      });
+      if (name === "clips") loadProjects();
+      if (name === "health") loadHealthTab();
+      if (name === "settings") loadSettings();
+    }
+
+    function togglePublishOptions() {
+      const checked = document.getElementById("autoPublish").checked;
+      document.getElementById("publishOptions").classList.toggle("hidden", !checked);
+    }
+
+    const dz = document.getElementById("dropzone");
+    dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("drag"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
+    dz.addEventListener("drop", e => {
+      e.preventDefault();
+      dz.classList.remove("drag");
+      if (e.dataTransfer.files.length) {
+        selectedFile = e.dataTransfer.files[0];
+        document.getElementById("dropzoneText").innerHTML = `Selected local file: <strong>${escapeHtml(selectedFile.name)}</strong>`;
+        document.getElementById("sourceUrl").value = "";
+      }
+    });
+    function onFilePicked(input) {
+      if (input.files.length) {
+        selectedFile = input.files[0];
+        document.getElementById("dropzoneText").innerHTML = `Selected local file: <strong>${escapeHtml(selectedFile.name)}</strong>`;
+        document.getElementById("sourceUrl").value = "";
+      }
+    }
+
+    async function loadHealth() {
+      const res = await fetch("/api/health");
+      const h = await res.json();
+      const items = [
+        { name: "yt-dlp", ...h.yt_dlp },
+        { name: "AutoClip", ...h.autoclip },
+        { name: "FFmpeg", ...h.ffmpeg },
+        { name: "AI Model", ...h.llm, clickSettings: !h.llm.ok },
+        { name: "YouTube Direct", ...h.youtube_direct, clickSettings: !h.youtube_direct.ok },
+      ];
+      document.getElementById("healthStrip").innerHTML = items.map(it => `
+        <span class="pill ${it.ok ? "ok" : "warn"}" title="${escapeHtml(it.detail)}" ${it.clickSettings ? 'onclick="switchTab(\'settings\')"' : 'onclick="switchTab(\'health\')"'} style="cursor:pointer;">
+          <span class="dot"></span>${it.name}: ${it.ok ? "Ready" : "Setup"}
+        </span>
+      `).join("");
+      return h;
+    }
+
+    async function loadHealthTab() {
+      const [h, jobsRes] = await Promise.all([loadHealth(), fetch("/api/jobs")]);
+      const { jobs } = await jobsRes.json();
+      const running = jobs.filter(j => j.status === "running");
+
+      document.getElementById("m_active_jobs").textContent = running.length;
+      document.getElementById("m_active_sub").textContent = running.length
+        ? `${running[0].stage.toUpperCase()} — ${running[0].title.slice(0, 32)}`
+        : "Idle — ready for next video";
+
+      // Components list
+      const compItems = [
+        ["yt-dlp", h.yt_dlp],
+        ["AutoClip", h.autoclip],
+        ["FFmpeg", h.ffmpeg],
+        ["AI Model", h.llm],
+        ["YouTube Direct", h.youtube_direct],
+      ];
+      document.getElementById("healthComponentsList").innerHTML = compItems.map(([label, obj]) => `
+        <div style="display:flex; justify-content:space-between; gap:10px; padding:6px 0; border-bottom:1px solid var(--border);">
+          <strong>${label}</strong>
+          <span style="color:${obj.ok ? '#86efac' : '#fde68a'}; text-align:right; font-size:12px;">${escapeHtml(obj.detail)}</span>
+        </div>
+      `).join("");
+
+      // Try live system metrics (/api/system-health)
+      try {
+        const sRes = await fetch("/api/system-health");
+        if (sRes.ok) {
+          const s = await sRes.json();
+          document.getElementById("m_cpu").textContent = `${s.cpu_percent}%`;
+          document.getElementById("b_cpu").style.width = `${Math.min(100, s.cpu_percent)}%`;
+
+          document.getElementById("m_ram").textContent = `${s.ram_used_gb} / ${s.ram_total_gb} GB`;
+          document.getElementById("m_ram_sub").textContent = `${s.ram_percent}% used`;
+          document.getElementById("b_ram").style.width = `${Math.min(100, s.ram_percent)}%`;
+
+          document.getElementById("m_disk").textContent = `${s.disk_free_gb} GB free`;
+          document.getElementById("m_disk_sub").textContent = `${s.disk_percent}% of ${s.disk_total_gb} GB used`;
+          document.getElementById("b_disk").style.width = `${Math.min(100, s.disk_percent)}%`;
+
+          const ai = s.ai_usage || {};
+          document.getElementById("aiUsageBox").innerHTML = `
+            <div>Total AI Calls: <strong style="color:var(--text);">${(ai.calls || 0).toLocaleString()}</strong></div>
+            <div>Input Tokens: <strong style="color:var(--text);">${(ai.input_tokens || 0).toLocaleString()}</strong></div>
+            <div>Output Tokens: <strong style="color:var(--text);">${(ai.output_tokens || 0).toLocaleString()}</strong></div>
+            <div>YouTube Daily Quota: <strong style="color:var(--text);">6 free direct uploads / day</strong></div>
+          `;
+
+          const procs = s.active_processes || [];
+          document.getElementById("activeProcsList").innerHTML = procs.length
+            ? procs.map(p => `
+                <div class="proc-row">
+                  <div style="min-width:0;">
+                    <strong>${escapeHtml(p.name)}</strong> <span style="color:var(--muted);">PID ${p.pid}</span>
+                    <div class="proc-cmd">${escapeHtml(p.cmd)}</div>
+                  </div>
+                  <span class="badge badge-running">${p.mem_mb} MB</span>
+                </div>
+              `).join("")
+            : '<div class="empty-state" style="padding:20px;">No background workers currently running.</div>';
+
+          const logLines = (running.length ? (running[0].logs || []) : []).concat(
+            s.cli_logs && s.cli_logs.length ? ["--- cli.log ---", ...s.cli_logs] : []
+          );
+          document.getElementById("healthLogBox").textContent = logLines.length
+            ? logLines.slice(-45).join("\n")
+            : "No engine logs yet.";
+          return;
+        }
+      } catch (_) {}
+
+      // Fallback while server hasn't restarted yet (e.g., mid-job live UI update)
+      document.getElementById("m_cpu").textContent = running.length ? "Busy" : "Idle";
+      document.getElementById("m_ram").textContent = "Live";
+      document.getElementById("m_ram_sub").textContent = "Restart server after current job for full CPU/RAM stats";
+      document.getElementById("m_disk").textContent = "OK";
+      document.getElementById("m_disk_sub").textContent = "Metrics unlock after restart";
+      document.getElementById("aiUsageBox").innerHTML = `
+        <div>Active Job Stage: <strong style="color:var(--text);">${running.length ? running[0].stage : "Idle"}</strong></div>
+        <div>YouTube Daily Quota: <strong style="color:var(--text);">6 free direct uploads / day</strong></div>
+      `;
+      document.getElementById("activeProcsList").innerHTML = running.length
+        ? running.map(j => `
+            <div class="proc-row">
+              <div><strong>${escapeHtml(j.title)}</strong><div class="proc-cmd">Stage: ${j.stage} &middot; Platform: ${j.platform}</div></div>
+              <span class="badge badge-running">RUNNING</span>
+            </div>
+          `).join("")
+        : '<div class="empty-state" style="padding:20px;">No active jobs running.</div>';
+      const fallbackLogs = jobs.length ? (jobs[0].logs || []).slice(-35).join("\n") : "No logs yet.";
+      document.getElementById("healthLogBox").textContent = fallbackLogs;
+    }
+
+    async function loadYouTubeStatus() {
+      const res = await fetch("/api/youtube/status");
+      const s = await res.json();
+      const titleEl = document.getElementById("ytStatusTitle");
+      const subEl = document.getElementById("ytStatusSub");
+      const connBtn = document.getElementById("ytConnectBtn");
+      const discBtn = document.getElementById("ytDisconnectBtn");
+      const secLabel = document.getElementById("ytSecretLabel");
+
+      if (s.has_client_secret) {
+        secLabel.innerHTML = 'Step 1: <strong>client_secret.json</strong> uploaded &check; (click to replace)';
+      }
+      if (s.connected) {
+        titleEl.textContent = `Connected: ${s.channel_title || "YouTube Channel"}`;
+        subEl.textContent = `Channel ID: ${s.channel_id || "Ready"} — ready for direct uploads & native scheduling.`;
+        connBtn.textContent = "Reconnect";
+        discBtn.classList.remove("hidden");
+      } else {
+        titleEl.textContent = s.has_client_secret ? "Ready to sign in with Google" : "YouTube not connected yet";
+        subEl.textContent = s.has_client_secret
+          ? "Click Connect YouTube to sign in with your channel."
+          : "Upload your Google OAuth client_secret.json below, then click Connect YouTube.";
+        connBtn.textContent = "Connect YouTube";
+        discBtn.classList.add("hidden");
+      }
+    }
+
+    async function uploadClientSecret(input) {
+      if (!input.files.length) return;
+      const fd = new FormData();
+      fd.append("file", input.files[0]);
+      const res = await fetch("/api/youtube/client-secret", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) { toast("Invalid JSON: " + (data.detail || "Check file")); return; }
+      toast("client_secret.json saved! Now click Connect YouTube.");
+      await loadYouTubeStatus();
+      await loadHealth();
+    }
+
+    async function connectYouTube() {
+      const res = await fetch("/api/youtube/auth-url");
+      const data = await res.json();
+      if (!res.ok) { toast(data.detail || "Upload client_secret.json first."); return; }
+      window.location.href = data.auth_url;
+    }
+
+    async function disconnectYouTube() {
+      await fetch("/api/youtube/disconnect", { method: "POST" });
+      toast("Disconnected YouTube account.");
+      await loadYouTubeStatus();
+      await loadHealth();
+    }
+
+    async function startPipeline() {
+      const url = document.getElementById("sourceUrl").value.trim();
+      if (!url && !selectedFile) { toast("Paste a YouTube URL or drop a local MP4 file first."); return; }
+      const btn = document.getElementById("startBtn");
+      btn.disabled = true;
+      btn.textContent = "Starting...";
+
+      const fd = new FormData();
+      fd.append("source_url", url);
+      if (selectedFile) fd.append("file", selectedFile);
+      fd.append("platform", document.getElementById("platform").value);
+      fd.append("portrait_style", document.getElementById("portraitStyle").value);
+      fd.append("instruction", document.getElementById("instruction").value);
+      fd.append("auto_publish", document.getElementById("autoPublish").checked ? "true" : "false");
+      fd.append("publish_target", document.getElementById("publishTarget").value);
+      fd.append("publish_mode", document.getElementById("publishMode").value);
+      fd.append("visibility", document.getElementById("visibility").value);
+      fd.append("interval_hours", document.getElementById("intervalHours").value);
+
+      try {
+        const res = await fetch("/api/jobs", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed to start job");
+        toast("Clipping job started!");
+        document.getElementById("sourceUrl").value = "";
+        selectedFile = null;
+        document.getElementById("dropzoneText").innerHTML = 'Or click / drag &amp; drop a local <strong>.mp4</strong> video here';
+        loadJobs();
+      } catch (err) {
+        toast("Error: " + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Start Clipping";
+      }
+    }
+
+    async function loadJobs() {
+      const res = await fetch("/api/jobs");
+      const { jobs } = await res.json();
+      const box = document.getElementById("jobsList");
+      if (!jobs.length) return;
+
+      const stageOrder = { queued: 0, download: 1, clip: 2, publish: 3, done: 4, error: -1 };
+      box.innerHTML = jobs.map(j => {
+        const ord = stageOrder[j.stage] ?? 0;
+        const stepClass = (s) => {
+          if (j.stage === "done") return "done";
+          if (ord > s) return "done";
+          if (ord === s && j.status === "running") return "active";
+          return "";
+        };
+        const badgeCls = j.status === "completed" ? "badge-completed" : j.status === "failed" || j.status === "cancelled" ? "badge-failed" : "badge-running";
+        return `
+          <div class="job-card">
+            <div class="job-head">
+              <div>
+                <strong>${escapeHtml(j.title)}</strong>
+                <div style="font-size:12px; color:var(--muted);">Platform: ${j.platform} ${j.clips_count ? `&middot; ${j.clips_count} clip(s)` : ""}</div>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center;">
+                ${j.status === "running" ? `<button class="btn btn-secondary btn-sm" style="border-color:var(--red); color:#fca5a5;" onclick="cancelJob('${j.job_id}')">Stop</button>` : ""}
+                ${j.status === "completed" ? `<button class="btn btn-green btn-sm" onclick="switchTab('clips')">View Clips</button>` : ""}
+                <span class="badge ${badgeCls}">${j.status}</span>
+              </div>
+            </div>
+            <div class="stepper">
+              <div class="step ${stepClass(1)}"><strong>1. yt-dlp</strong>Download video &amp; subs</div>
+              <div class="step ${stepClass(2)}"><strong>2. AutoClip AI</strong>Highlights, captions &amp; banner</div>
+              <div class="step ${stepClass(3)}"><strong>3. YouTube</strong>Upload &amp; schedule Shorts</div>
+            </div>
+            ${j.error ? `<div style="color:#fca5a5; font-size:13px; margin-bottom:10px;">${escapeHtml(j.error)}</div>` : ""}
+            <div class="log-box">${escapeHtml((j.logs || []).slice(-20).join("\n"))}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function cancelJob(jobId) {
+      await fetch(`/api/jobs/${jobId}/cancel`, { method: "POST" });
+      toast("Job stopped.");
+      loadJobs();
+    }
+
+    async function loadProjects() {
+      const res = await fetch("/api/projects");
+      const { projects } = await res.json();
+      const container = document.getElementById("projectsContainer");
+      if (!projects.length) {
+        container.innerHTML = `
+          <div class="card empty-state">
+            <h3>No clips generated yet</h3>
+            <p>Go to <strong>Create Clips</strong> and paste a YouTube video link to generate your first batch of Shorts.</p>
+          </div>`;
+        return;
+      }
+
+      container.innerHTML = projects.map(proj => `
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <div>
+              <h2>${escapeHtml(proj.source_title || proj.video_id)}</h2>
+              <p class="card-sub" style="margin-bottom:0;">${proj.clips.length} clip(s) &middot; ${proj.platform}</p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-secondary btn-sm" onclick="generateSEO('${proj.video_id}', null)">&#10024; AI Hashtags &amp; Tags</button>
+              <button class="btn btn-secondary btn-sm" onclick="applyBanner('${proj.video_id}', null)">&#127912; Add Banner (All)</button>
+              <button class="btn btn-primary btn-sm" onclick="uploadToYouTube('${proj.video_id}', null, 'now')">Upload All</button>
+              <button class="btn btn-green btn-sm" onclick="uploadToYouTube('${proj.video_id}', null, 'schedule')">Schedule All</button>
+            </div>
+          </div>
+
+          <div class="clips-grid">
+            ${proj.clips.map(c => `
+              <div class="clip-card">
+                <div class="clip-video-wrap">
+                  <video controls preload="metadata" src="${c.video_url}" ${c.cover_url ? `poster="${c.cover_url}"` : ""}></video>
+                </div>
+                <div class="clip-body">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:11.5px; color:var(--muted); font-weight:700; letter-spacing:0.04em;">CLIP #${c.index}</span>
+                    ${c.youtube_url ? `<a class="badge badge-completed" style="text-decoration:none;" href="${c.youtube_url}" target="_blank">On YouTube &nearr;</a>` : (c.has_banner ? `<span class="badge badge-running">Banner Ready</span>` : "")}
+                  </div>
+                  <input type="text" id="title_${proj.video_id}_${c.index}" value="${escapeAttr(c.title)}" placeholder="YouTube Title" />
+                  <textarea id="desc_${proj.video_id}_${c.index}" placeholder="Description + #hashtags">${escapeHtml(c.description || "")}</textarea>
+                  <input type="text" id="tags_${proj.video_id}_${c.index}" value="${escapeAttr((c.tags || []).join(', '))}" placeholder="YouTube SEO Tags (comma-separated)" />
+                  <div class="clip-actions">
+                    <button class="btn btn-secondary btn-sm" onclick="generateSEO('${proj.video_id}', ${c.index})">&#10024; Tags</button>
+                    <button class="btn btn-secondary btn-sm" onclick="applyBanner('${proj.video_id}', ${c.index})">&#127912; Banner</button>
+                    <button class="btn btn-secondary btn-sm" onclick="saveClipMeta('${proj.video_id}', ${c.index})">Save</button>
+                    <button class="btn btn-primary btn-sm" onclick="uploadToYouTube('${proj.video_id}', ${c.index}, 'now')">Upload</button>
+                    <a class="btn btn-secondary btn-sm" href="${c.video_url}" download>MP4</a>
+                  </div>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function applyBanner(videoId, clipIndex) {
+      toast("Adding ScrollStop top banner...");
+      const res = await fetch(`/api/projects/${videoId}/banner`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clip_index: clipIndex }),
+      });
+      const data = await res.json();
+      if (!res.ok) { toast("Banner error: " + (data.detail || "FFmpeg failed")); return; }
+      toast(`Added ScrollStop top banner to ${data.updated} clip(s)!`);
+      loadProjects();
+    }
+
+    async function generateSEO(videoId, clipIndex) {
+      toast("Generating viral title, #hashtags & SEO tags...");
+      const res = await fetch(`/api/projects/${videoId}/seo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clip_index: clipIndex }),
+      });
+      const data = await res.json();
+      if (!res.ok) { toast("SEO error: " + (data.detail || "Check AI Settings")); return; }
+      toast(`Optimized title, #hashtags & tags for ${data.updated} clip(s)!`);
+      loadProjects();
+    }
+
+    async function saveClipMeta(videoId, clipIndex) {
+      const title = document.getElementById(`title_${videoId}_${clipIndex}`).value;
+      const description = document.getElementById(`desc_${videoId}_${clipIndex}`).value;
+      const tags = document.getElementById(`tags_${videoId}_${clipIndex}`).value.split(",").map(s => s.trim()).filter(Boolean);
+      const res = await fetch(`/api/projects/${videoId}/clips/${clipIndex}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, description, tags }),
+      });
+      if (res.ok) toast("Saved clip title & description!");
+      else toast("Failed to save metadata.");
+    }
+
+    async function uploadToYouTube(videoId, clipIndex, mode) {
+      toast("Uploading directly to YouTube...");
+      const res = await fetch(`/api/projects/${videoId}/youtube-upload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clip_index: clipIndex,
+          mode,
+          visibility: currentSettings.YOUTUBE_VISIBILITY || "private",
+          interval_hours: parseInt(currentSettings.POSTIZ_SCHEDULE_INTERVAL_HOURS || "4", 10),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) { toast("YouTube upload error: " + (data.detail || "Connect YouTube in Settings first")); return; }
+      toast(`Uploaded ${data.uploaded.length} clip(s) to YouTube!`);
+      loadProjects();
+    }
+
+    async function loadSettings() {
+      const res = await fetch("/api/settings");
+      currentSettings = await res.json();
+      document.getElementById("cfg_LLM_PROVIDER").value = currentSettings.LLM_PROVIDER || "gemini";
+      document.getElementById("cfg_API_MODEL_NAME").value = currentSettings.API_MODEL_NAME || "gemini-3.5-flash-lite";
+      document.getElementById("cfg_OPENAI_BASE_URL").value = currentSettings.OPENAI_BASE_URL || "";
+      document.getElementById("cfg_BRAND_NAME").value = currentSettings.BRAND_NAME || "SCROLLSTOP";
+      document.getElementById("cfg_BRAND_BANNER_ENABLED").value = currentSettings.BRAND_BANNER_ENABLED || "true";
+      document.getElementById("cfg_BRAND_BANNER_DURATION").value = currentSettings.BRAND_BANNER_DURATION || "0";
+      document.getElementById("cfg_POSTIZ_API_URL").value = currentSettings.POSTIZ_API_URL || "http://localhost:4007/api/public/v1";
+      document.getElementById("cfg_POSTIZ_API_KEY").value = currentSettings.POSTIZ_API_KEY || "";
+      document.getElementById("cfg_POSTIZ_YOUTUBE_INTEGRATION_ID").value = currentSettings.POSTIZ_YOUTUBE_INTEGRATION_ID || "";
+      document.getElementById("cfg_POSTIZ_PUBLISH_MODE").value = currentSettings.POSTIZ_PUBLISH_MODE || "draft";
+      document.getElementById("cfg_YOUTUBE_VISIBILITY").value = currentSettings.YOUTUBE_VISIBILITY || "private";
+      document.getElementById("cfg_YTDLP_SUB_LANGS").value = currentSettings.YTDLP_SUB_LANGS || "en,en-US";
+      onProviderChange(false);
+      await loadYouTubeStatus();
+    }
+
+    function onProviderChange(updateModel = true) {
+      const p = document.getElementById("cfg_LLM_PROVIDER").value;
+      const meta = PROVIDER_KEY_MAP[p] || PROVIDER_KEY_MAP.gemini;
+      document.getElementById("apiKeyLabel").textContent = meta.label;
+      const keyInput = document.getElementById("cfg_ACTIVE_API_KEY");
+      keyInput.disabled = !meta.key;
+      keyInput.value = meta.key ? (currentSettings[meta.key] || "") : "";
+      if (updateModel) {
+        document.getElementById("cfg_API_MODEL_NAME").value = meta.defaultModel;
+        if (p === "ollama") document.getElementById("cfg_OPENAI_BASE_URL").value = "http://localhost:11434/v1";
+      }
+    }
+
+    function setPostizPreset(type) {
+      document.getElementById("cfg_POSTIZ_API_URL").value =
+        type === "cloud" ? "https://api.postiz.com/public/v1" : "http://localhost:4007/api/public/v1";
+    }
+
+    async function fetchChannels() {
+      const api_url = document.getElementById("cfg_POSTIZ_API_URL").value.trim();
+      const api_key = document.getElementById("cfg_POSTIZ_API_KEY").value.trim();
+      const res = await fetch("/api/postiz/channels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ api_url, api_key }),
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.detail || "Could not fetch channels"); return; }
+      const sel = document.getElementById("cfg_POSTIZ_CHANNEL_SELECT");
+      if (!data.channels.length) {
+        sel.innerHTML = '<option value="">No channels connected in Postiz yet</option>';
+        toast("Connected to Postiz, but no channels found yet.");
+        return;
+      }
+      sel.innerHTML = '<option value="">-- Select your YouTube channel --</option>' +
+        data.channels.map(ch => `<option value="${escapeAttr(ch.id)}">[${escapeHtml(ch.providerIdentifier)}] ${escapeHtml(ch.name)} (${escapeHtml(ch.id)})</option>`).join("");
+      const yt = data.channels.find(c => (c.providerIdentifier || "").toLowerCase().includes("youtube"));
+      if (yt) {
+        sel.value = yt.id;
+        document.getElementById("cfg_POSTIZ_YOUTUBE_INTEGRATION_ID").value = yt.id;
+      }
+      toast(`Loaded ${data.channels.length} channel(s) from Postiz!`);
+    }
+
+    async function saveSettings() {
+      const provider = document.getElementById("cfg_LLM_PROVIDER").value;
+      const meta = PROVIDER_KEY_MAP[provider];
+      const payload = {
+        LLM_PROVIDER: provider,
+        API_MODEL_NAME: document.getElementById("cfg_API_MODEL_NAME").value.trim(),
+        OPENAI_BASE_URL: document.getElementById("cfg_OPENAI_BASE_URL").value.trim(),
+        BRAND_NAME: document.getElementById("cfg_BRAND_NAME").value.trim() || "SCROLLSTOP",
+        BRAND_BANNER_ENABLED: document.getElementById("cfg_BRAND_BANNER_ENABLED").value,
+        BRAND_BANNER_DURATION: document.getElementById("cfg_BRAND_BANNER_DURATION").value || "0",
+        POSTIZ_API_URL: document.getElementById("cfg_POSTIZ_API_URL").value.trim(),
+        POSTIZ_API_KEY: document.getElementById("cfg_POSTIZ_API_KEY").value.trim(),
+        POSTIZ_YOUTUBE_INTEGRATION_ID: document.getElementById("cfg_POSTIZ_YOUTUBE_INTEGRATION_ID").value.trim(),
+        POSTIZ_PUBLISH_MODE: document.getElementById("cfg_POSTIZ_PUBLISH_MODE").value,
+        YOUTUBE_VISIBILITY: document.getElementById("cfg_YOUTUBE_VISIBILITY").value,
+        YTDLP_SUB_LANGS: document.getElementById("cfg_YTDLP_SUB_LANGS").value.trim(),
+      };
+      if (meta && meta.key) {
+        payload[meta.key] = document.getElementById("cfg_ACTIVE_API_KEY").value.trim();
+      }
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        toast("Settings saved!");
+        await loadSettings();
+        await loadHealth();
+      } else {
+        toast("Failed to save settings.");
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+    }
+    function escapeAttr(str) { return escapeHtml(str); }
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "settings") switchTab("settings");
+    if (params.get("yt") === "connected") {
+      toast("YouTube channel connected!");
+      window.history.replaceState({}, "", "/");
+    } else if (params.get("yt_error")) {
+      toast("YouTube login failed: " + params.get("yt_error"));
+      window.history.replaceState({}, "", "/");
+    }
+    loadHealth();
+    loadSettings();
+    loadJobs();
+    setInterval(() => {
+      loadJobs();
+      if (activeTab === "health") loadHealthTab();
+    }, 3000);
+  </script>
+</body>
+</html>
