@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import html
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +49,23 @@ VENV_BIN = ROOT_DIR / ".venv" / "bin"
 WORKSPACE_DIR = ROOT_DIR / "workspace"
 DOWNLOADS_DIR = WORKSPACE_DIR / "downloads"
 CLIPS_DIR = WORKSPACE_DIR / "clips"
+
+
+def sanitize_srt(srt_path: Path) -> Path:
+    """Strip HTML/WebVTT tags (e.g. <b>, <i>, <c>) and zero-width chars from SRT subtitles."""
+    raw = srt_path.read_text(encoding="utf-8", errors="replace")
+    cleaned_lines = []
+    for line in raw.splitlines():
+        if "-->" in line or line.strip().isdigit():
+            cleaned_lines.append(line.strip())
+            continue
+        txt = re.sub(r"<[^>]+>", "", line)
+        txt = html.unescape(txt)
+        txt = re.sub(r"[\u200b\u200c\u200d\ufeff]", "", txt)
+        txt = re.sub(r"[ \t]{2,}", " ", txt).strip()
+        cleaned_lines.append(txt)
+    srt_path.write_text("\n".join(cleaned_lines) + "\n", encoding="utf-8")
+    return srt_path
 
 
 def load_config() -> None:
@@ -119,6 +138,8 @@ def download_video(url: str, sub_langs: str | None = None, cookies_browser: str 
         video_path = mp4s[0]
 
     srts = sorted(out_dir.glob("*.srt"))
+    if srts:
+        sanitize_srt(srts[0])
     srt_path = srts[0] if srts else None
 
     print(f"[1/3 yt-dlp] Video ready: {video_path}")

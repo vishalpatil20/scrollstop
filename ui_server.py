@@ -189,9 +189,11 @@ def run_job_worker(
                 video_path = mp4s[0]
 
             srts = sorted(out_dir.glob("*.srt"))
+            if srts:
+                pipeline.sanitize_srt(srts[0])
             srt_path = str(srts[0]) if srts else None
             if srt_path:
-                append_log(job_id, f"Download complete: {video_path.name} + {srts[0].name}")
+                append_log(job_id, f"Download complete: {video_path.name} + {srts[0].name} (captions cleaned)")
             else:
                 reason = "YouTube rate-limited subtitles (429)" if "429" in (sub_proc.stderr or "") else "no subtitles available"
                 append_log(job_id, f"Download complete: {video_path.name} ({reason} — AutoClip will transcribe locally with Whisper).")
