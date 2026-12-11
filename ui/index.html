@@ -653,7 +653,10 @@
             <h2>System &amp; Pipeline Health</h2>
             <p class="card-sub" style="margin-bottom:0;">Live view of your services, active background work, disk/RAM usage, and AI token consumption.</p>
           </div>
-          <button class="btn btn-secondary btn-sm" onclick="loadHealthTab()">Refresh Now</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="cleanupDownloads()">&#129529; Clean Raw Downloads</button>
+            <button class="btn btn-secondary btn-sm" onclick="loadHealthTab()">Refresh Now</button>
+          </div>
         </div>
 
         <!-- System Resource Tiles -->
@@ -1279,6 +1282,7 @@
               <button class="btn btn-secondary btn-sm" onclick="applyBanner('${proj.video_id}', null)">&#127912; Add Banner (All)</button>
               <button class="btn btn-primary btn-sm" onclick="uploadToYouTube('${proj.video_id}', null, 'now')">Upload All</button>
               <button class="btn btn-green btn-sm" onclick="uploadToYouTube('${proj.video_id}', null, 'schedule')">Schedule All</button>
+              <button class="btn btn-secondary btn-sm" style="border-color:var(--red); color:#fca5a5;" onclick="deleteProject('${proj.video_id}', '${escapeAttr(proj.source_title || proj.video_id)}')">&#128465; Delete</button>
             </div>
           </div>
 
@@ -1309,6 +1313,27 @@
           </div>
         </div>
       `).join("");
+    }
+
+    async function deleteProject(videoId, title) {
+      if (!confirm(`Delete "${title}" (all clips, source video & cache) from your disk?`)) return;
+      toast("Deleting files from disk...");
+      const res = await fetch(`/api/projects/${videoId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) { toast("Delete error: " + (data.detail || "Failed")); return; }
+      toast(`Deleted! Freed ${data.freed_mb} MB of disk space.`);
+      loadProjects();
+      loadHealthTab();
+    }
+
+    async function cleanupDownloads() {
+      if (!confirm("Delete all raw source downloads & AutoClip temp copies? Your finished Shorts in My Clips will be kept.")) return;
+      toast("Cleaning raw downloads...");
+      const res = await fetch("/api/system/cleanup-downloads", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) { toast("Cleanup failed."); return; }
+      toast(`Cleaned! Freed ${data.freed_mb} MB of disk space.`);
+      loadHealthTab();
     }
 
     async function applyBanner(videoId, clipIndex) {

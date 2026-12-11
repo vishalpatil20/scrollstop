@@ -680,6 +680,73 @@ def api_system_health() -> dict[str, Any]:
     }
 
 
+def _dir_size_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    if path.is_file():
+        return path.stat().st_size
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+
+@app.post("/api/system/cleanup-downloads")
+def api_cleanup_downloads() -> dict[str, Any]:
+    """Delete large raw source downloads while keeping all finished Shorts in My Clips."""
+    freed = 0
+    for target in (pipeline.DOWNLOADS_DIR, UPLOADS_DIR):
+        if target.exists():
+            for child in list(target.iterdir()):
+                freed += _dir_size_bytes(child)
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink(missing_ok=True)
+    # Also remove bulky AutoClip raw copies & intermediate studio files
+    ac_projects = ROOT_DIR / "data" / "autoclip" / "projects"
+    if ac_projects.exists():
+        for proj in list(ac_projects.iterdir()):
+            if proj.is_dir():
+                for sub in ("raw", "output"):
+                    sub_dir = proj / sub
+                    if sub_dir.exists():
+                        freed += _dir_size_bytes(sub_dir)
+                        shutil.rmtree(sub_dir, ignore_errors=True)
+    return {"ok": True, "freed_mb": round(freed / (1024 * 1024), 1)}
+
+
+@app.delete("/api/projects/{video_id}")
+def api_delete_project(video_id: str) -> dict[str, Any]:
+    """Delete a project's clips, source download, and AutoClip working folder from disk."""
+    freed = 0
+    clip_dir = (CLIPS_DIR / video_id).resolve()
+    if not str(clip_dir).startswith(str(CLIPS_DIR.resolve())):
+        raise HTTPException(status_code=400, detail="Invalid video_id")
+
+    project_id = None
+    manifest_path = clip_dir / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            project_id = json.loads(manifest_path.read_text(encoding="utf-8")).get("project_id")
+        except Exception:
+            pass
+
+    if clip_dir.exists():
+        freed += _dir_size_bytes(clip_dir)
+        shutil.rmtree(clip_dir, ignore_errors=True)
+
+    dl_dir = (pipeline.DOWNLOADS_DIR / video_id).resolve()
+    if dl_dir.exists() and str(dl_dir).startswith(str(pipeline.DOWNLOADS_DIR.resolve())):
+        freed += _dir_size_bytes(dl_dir)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+
+    if project_id:
+        ac_dir = (ROOT_DIR / "data" / "autoclip" / "projects" / str(project_id)).resolve()
+        if ac_dir.exists() and str(ac_dir).startswith(str((ROOT_DIR / "data" / "autoclip" / "projects").resolve())):
+            freed += _dir_size_bytes(ac_dir)
+            shutil.rmtree(ac_dir, ignore_errors=True)
+
+    return {"ok": True, "freed_mb": round(freed / (1024 * 1024), 1)}
+
+
 @app.get("/api/settings")
 def get_settings() -> dict[str, str]:
     return reload_env()
