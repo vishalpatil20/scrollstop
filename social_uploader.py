@@ -205,6 +205,58 @@ def instagram_is_configured() -> bool:
     return bool(os.getenv("IG_USER_ID", "").strip() and os.getenv("IG_ACCESS_TOKEN", "").strip())
 
 
+def _prepare_ig_mp4(video_path: Path) -> tuple[Path, bool]:
+    """
+    Ensure the MP4 meets Instagram Reels API strict limits (<=89s, 30fps, compact bitrate)
+    so Meta's rupload endpoint never rejects large 60fps or >90s clips with ProcessingFailedError.
+    Returns (path_to_upload, should_delete_temp).
+    """
+    import subprocess
+    import tempfile
+
+    size_bytes = video_path.stat().st_size
+    try:
+        dur = float(subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(video_path)],
+            text=True,
+        ).strip())
+    except Exception:
+        dur = 0.0
+
+    # If already compact (<16 MB) and within IG's 89s safe limit, upload as-is
+    if size_bytes <= 16 * 1024 * 1024 and (dur == 0.0 or dur <= 89.0):
+        return video_path, False
+
+    tmp = tempfile.NamedTemporaryFile(suffix="_ig.mp4", delete=False)
+    tmp_path = Path(tmp.name)
+    tmp.close()
+
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(video_path),
+    ]
+    if dur > 89.0:
+        cmd += ["-t", "89"]
+    cmd += [
+        "-r", "30",
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", "24",
+        "-maxrate", "2200k",
+        "-bufsize", "4400k",
+        "-pix_fmt", "yuv420p",
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-ar", "48000",
+        "-ac", "2",
+        "-movflags", "+faststart",
+        str(tmp_path),
+    ]
+    subprocess.run(cmd, capture_output=True, text=True, check=True)
+    return tmp_path, True
+
+
 def upload_to_instagram_reel(video_path: Path, caption: str) -> dict[str, Any]:
     """
     Upload an Instagram Reel directly from localhost using Meta's official
@@ -218,41 +270,46 @@ def upload_to_instagram_reel(video_path: Path, caption: str) -> dict[str, Any]:
 
     ig_user_id = os.getenv("IG_USER_ID", "").strip()
     token = os.getenv("IG_ACCESS_TOKEN", "").strip()
-    file_size = video_path.stat().st_size
+    upload_path, cleanup_tmp = _prepare_ig_mp4(video_path)
+    file_size = upload_path.stat().st_size
 
-    # Step 1: Create resumable IG Reels media container
-    create_resp = requests.post(
-        f"{GRAPH_BASE}/{ig_user_id}/media",
-        data={
-            "media_type": "REELS",
-            "upload_type": "resumable",
-            "caption": caption.strip()[:2200],
-            "share_to_feed": "true",
-            "access_token": token,
-        },
-        timeout=60,
-    )
-    if not create_resp.ok:
-        raise RuntimeError(f"Instagram Reels init failed ({create_resp.status_code}): {create_resp.text}")
-    create_data = create_resp.json()
-    creation_id = create_data["id"]
-    upload_uri = create_data.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{GRAPH_VERSION}/{creation_id}"
-
-    # Step 2: Upload MP4 bytes directly to Meta's rupload endpoint
-    with video_path.open("rb") as fh:
-        up_resp = requests.post(
-            upload_uri,
-            headers={
-                "Authorization": f"OAuth {token}",
-                "offset": "0",
-                "file_size": str(file_size),
-                "Content-Type": "application/octet-stream",
+    try:
+        # Step 1: Create resumable IG Reels media container
+        create_resp = requests.post(
+            f"{GRAPH_BASE}/{ig_user_id}/media",
+            data={
+                "media_type": "REELS",
+                "upload_type": "resumable",
+                "caption": caption.strip()[:2200],
+                "share_to_feed": "true",
+                "access_token": token,
             },
-            data=fh,
-            timeout=300,
+            timeout=60,
         )
-    if not up_resp.ok:
-        raise RuntimeError(f"Instagram Reels binary upload failed ({up_resp.status_code}): {up_resp.text}")
+        if not create_resp.ok:
+            raise RuntimeError(f"Instagram Reels init failed ({create_resp.status_code}): {create_resp.text}")
+        create_data = create_resp.json()
+        creation_id = create_data["id"]
+        upload_uri = create_data.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{GRAPH_VERSION}/{creation_id}"
+
+        # Step 2: Upload MP4 bytes directly to Meta's rupload endpoint
+        with upload_path.open("rb") as fh:
+            up_resp = requests.post(
+                upload_uri,
+                headers={
+                    "Authorization": f"OAuth {token}",
+                    "offset": "0",
+                    "file_size": str(file_size),
+                    "Content-Type": "application/octet-stream",
+                },
+                data=fh,
+                timeout=300,
+            )
+        if not up_resp.ok:
+            raise RuntimeError(f"Instagram Reels binary upload failed ({up_resp.status_code}): {up_resp.text}")
+    finally:
+        if cleanup_tmp and upload_path.exists():
+            upload_path.unlink(missing_ok=True)
 
     # Step 3: Poll until Meta finishes processing the Reel
     for _ in range(36):  # up to ~3 minutes
