@@ -821,9 +821,71 @@
         </details>
       </div>
 
+      <!-- Direct Social Publishing: Instagram, Facebook, X -->
+      <div class="card">
+        <h2>3. Direct Social Publishing (Instagram Reels, Facebook Reels, X)</h2>
+        <p class="card-sub">Post your 9:16 clips directly to Instagram, Facebook Pages, and X (Twitter) from My Clips &mdash; no Docker or paid scheduler required.</p>
+
+        <div style="font-size:12px; font-weight:700; color:var(--text); margin-bottom:8px;">Instagram Reels (Meta Graph API &mdash; requires Instagram Professional/Creator account)</div>
+        <div class="grid-2">
+          <div class="field">
+            <label>Instagram Business / Creator User ID</label>
+            <input type="text" id="cfg_IG_USER_ID" placeholder="e.g. 17841400000000000" />
+          </div>
+          <div class="field">
+            <label>Instagram Long-Lived Access Token</label>
+            <input type="password" id="cfg_IG_ACCESS_TOKEN" placeholder="Paste Meta Graph API token" />
+          </div>
+        </div>
+
+        <div style="font-size:12px; font-weight:700; color:var(--text); margin:10px 0 8px;">Facebook Page Reels (Meta Graph API)</div>
+        <div class="grid-2">
+          <div class="field">
+            <label>Facebook Page ID</label>
+            <input type="text" id="cfg_FB_PAGE_ID" placeholder="e.g. 102938475610293" />
+          </div>
+          <div class="field">
+            <label>Facebook Page Access Token</label>
+            <input type="password" id="cfg_FB_PAGE_ACCESS_TOKEN" placeholder="Paste Page Access Token" />
+          </div>
+        </div>
+
+        <div style="font-size:12px; font-weight:700; color:var(--text); margin:10px 0 8px;">X / Twitter Direct Video (Developer Portal Free Tier &mdash; OAuth 1.0a)</div>
+        <div class="grid-2">
+          <div class="field">
+            <label>X API Key (Consumer Key)</label>
+            <input type="password" id="cfg_X_API_KEY" placeholder="API Key" />
+          </div>
+          <div class="field">
+            <label>X API Secret (Consumer Secret)</label>
+            <input type="password" id="cfg_X_API_SECRET" placeholder="API Secret" />
+          </div>
+          <div class="field">
+            <label>X Access Token (Read &amp; Write)</label>
+            <input type="password" id="cfg_X_ACCESS_TOKEN" placeholder="Access Token" />
+          </div>
+          <div class="field">
+            <label>X Access Token Secret</label>
+            <input type="password" id="cfg_X_ACCESS_SECRET" placeholder="Access Token Secret" />
+          </div>
+        </div>
+
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:6px;">
+          <button class="btn btn-primary" onclick="saveSettings()">Save Social Credentials</button>
+        </div>
+
+        <details style="font-size:13px; color:var(--muted); margin-top:14px;">
+          <summary style="cursor:pointer; color:var(--text); font-weight:600;">Quick Guide: Where to get X, Instagram &amp; Facebook tokens (Free)</summary>
+          <ul style="margin:10px 0 0 20px; line-height:1.8;">
+            <li><strong>X (Twitter) &mdash; Easiest (2 mins):</strong> Go to <code>developer.x.com</code> &rarr; Free tier &rarr; App Settings &rarr; User authentication settings &rarr; enable <strong>Read and write</strong> &rarr; Keys and tokens &rarr; copy the 4 OAuth 1.0a keys above.</li>
+            <li><strong>Instagram &amp; Facebook Reels:</strong> Switch your IG account to <strong>Professional (Creator/Business)</strong> and link it to a <strong>Facebook Page</strong>. Open <code>developers.facebook.com</code> &rarr; create a Business app &rarr; use <strong>Graph API Explorer</strong> with permissions <code>instagram_content_publish</code>, <code>pages_manage_posts</code>, <code>pages_show_list</code> to generate your Page Token &amp; IG User ID.</li>
+          </ul>
+        </details>
+      </div>
+
       <!-- Optional Postiz Settings -->
       <details class="card" style="padding:18px 24px;">
-        <summary style="cursor:pointer; font-size:14.5px; font-weight:700;">3. Postiz Settings (Optional &mdash; only for TikTok / Instagram / Postiz Cloud)</summary>
+        <summary style="cursor:pointer; font-size:14.5px; font-weight:700;">4. Postiz Settings (Optional &mdash; Multi-Platform Cloud Scheduler)</summary>
         <div style="margin-top:16px;">
           <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap;">
             <button class="btn btn-secondary btn-sm" onclick="setPostizPreset('local')">Use Local Docker (localhost:4007)</button>
@@ -1304,7 +1366,10 @@
                     <button class="btn btn-secondary btn-sm" onclick="generateSEO('${proj.video_id}', ${c.index})">&#10024; Tags</button>
                     <button class="btn btn-secondary btn-sm" onclick="applyBanner('${proj.video_id}', ${c.index})">&#127912; Banner</button>
                     <button class="btn btn-secondary btn-sm" onclick="saveClipMeta('${proj.video_id}', ${c.index})">Save</button>
-                    <button class="btn btn-primary btn-sm" onclick="uploadToYouTube('${proj.video_id}', ${c.index}, 'now')">Upload</button>
+                    <button class="btn btn-primary btn-sm" onclick="uploadToYouTube('${proj.video_id}', ${c.index}, 'now')">YT</button>
+                    <button class="btn btn-secondary btn-sm" onclick="uploadSocial('${proj.video_id}', ${c.index}, 'instagram')">IG</button>
+                    <button class="btn btn-secondary btn-sm" onclick="uploadSocial('${proj.video_id}', ${c.index}, 'facebook')">FB</button>
+                    <button class="btn btn-secondary btn-sm" onclick="uploadSocial('${proj.video_id}', ${c.index}, 'x')">X</button>
                     <a class="btn btn-secondary btn-sm" href="${c.video_url}" download>MP4</a>
                   </div>
                 </div>
@@ -1313,6 +1378,22 @@
           </div>
         </div>
       `).join("");
+    }
+
+    async function uploadSocial(videoId, clipIndex, platform) {
+      toast(`Uploading directly to ${platform.toUpperCase()}...`);
+      const res = await fetch(`/api/projects/${videoId}/social-upload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platform, clip_index: clipIndex }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast(`${platform.toUpperCase()} error: ` + (data.detail || "Configure credentials in Settings"));
+        return;
+      }
+      toast(`Posted to ${platform.toUpperCase()}!`);
+      loadProjects();
     }
 
     async function deleteProject(videoId, title) {
@@ -1402,6 +1483,14 @@
       document.getElementById("cfg_BRAND_NAME").value = currentSettings.BRAND_NAME || "SCROLLSTOP";
       document.getElementById("cfg_BRAND_BANNER_ENABLED").value = currentSettings.BRAND_BANNER_ENABLED || "true";
       document.getElementById("cfg_BRAND_BANNER_DURATION").value = currentSettings.BRAND_BANNER_DURATION || "0";
+      document.getElementById("cfg_IG_USER_ID").value = currentSettings.IG_USER_ID || "";
+      document.getElementById("cfg_IG_ACCESS_TOKEN").value = currentSettings.IG_ACCESS_TOKEN || "";
+      document.getElementById("cfg_FB_PAGE_ID").value = currentSettings.FB_PAGE_ID || "";
+      document.getElementById("cfg_FB_PAGE_ACCESS_TOKEN").value = currentSettings.FB_PAGE_ACCESS_TOKEN || "";
+      document.getElementById("cfg_X_API_KEY").value = currentSettings.X_API_KEY || "";
+      document.getElementById("cfg_X_API_SECRET").value = currentSettings.X_API_SECRET || "";
+      document.getElementById("cfg_X_ACCESS_TOKEN").value = currentSettings.X_ACCESS_TOKEN || "";
+      document.getElementById("cfg_X_ACCESS_SECRET").value = currentSettings.X_ACCESS_SECRET || "";
       document.getElementById("cfg_POSTIZ_API_URL").value = currentSettings.POSTIZ_API_URL || "http://localhost:4007/api/public/v1";
       document.getElementById("cfg_POSTIZ_API_KEY").value = currentSettings.POSTIZ_API_KEY || "";
       document.getElementById("cfg_POSTIZ_YOUTUBE_INTEGRATION_ID").value = currentSettings.POSTIZ_YOUTUBE_INTEGRATION_ID || "";
@@ -1466,6 +1555,14 @@
         BRAND_NAME: document.getElementById("cfg_BRAND_NAME").value.trim() || "SCROLLSTOP",
         BRAND_BANNER_ENABLED: document.getElementById("cfg_BRAND_BANNER_ENABLED").value,
         BRAND_BANNER_DURATION: document.getElementById("cfg_BRAND_BANNER_DURATION").value || "0",
+        IG_USER_ID: document.getElementById("cfg_IG_USER_ID").value.trim(),
+        IG_ACCESS_TOKEN: document.getElementById("cfg_IG_ACCESS_TOKEN").value.trim(),
+        FB_PAGE_ID: document.getElementById("cfg_FB_PAGE_ID").value.trim(),
+        FB_PAGE_ACCESS_TOKEN: document.getElementById("cfg_FB_PAGE_ACCESS_TOKEN").value.trim(),
+        X_API_KEY: document.getElementById("cfg_X_API_KEY").value.trim(),
+        X_API_SECRET: document.getElementById("cfg_X_API_SECRET").value.trim(),
+        X_ACCESS_TOKEN: document.getElementById("cfg_X_ACCESS_TOKEN").value.trim(),
+        X_ACCESS_SECRET: document.getElementById("cfg_X_ACCESS_SECRET").value.trim(),
         POSTIZ_API_URL: document.getElementById("cfg_POSTIZ_API_URL").value.trim(),
         POSTIZ_API_KEY: document.getElementById("cfg_POSTIZ_API_KEY").value.trim(),
         POSTIZ_YOUTUBE_INTEGRATION_ID: document.getElementById("cfg_POSTIZ_YOUTUBE_INTEGRATION_ID").value.trim(),

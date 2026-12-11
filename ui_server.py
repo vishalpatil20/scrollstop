@@ -28,6 +28,7 @@ from pydantic import BaseModel
 import autopilot
 import banner_overlay
 import pipeline
+import social_uploader
 import youtube_uploader
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -66,6 +67,14 @@ SETTINGS_KEYS = [
     "BRAND_BANNER_ENABLED",
     "BRAND_NAME",
     "BRAND_BANNER_DURATION",
+    "X_API_KEY",
+    "X_API_SECRET",
+    "X_ACCESS_TOKEN",
+    "X_ACCESS_SECRET",
+    "FB_PAGE_ID",
+    "FB_PAGE_ACCESS_TOKEN",
+    "IG_USER_ID",
+    "IG_ACCESS_TOKEN",
     "POSTIZ_API_URL",
     "POSTIZ_API_KEY",
     "POSTIZ_YOUTUBE_INTEGRATION_ID",
@@ -633,6 +642,18 @@ def api_health() -> dict[str, Any]:
         "youtube_direct": {
             "ok": bool(yt_direct.get("connected")),
             "detail": yt_direct.get("channel_title") or ("Upload client_secret.json" if not yt_direct.get("has_client_secret") else "Click Connect YouTube"),
+        },
+        "instagram": {
+            "ok": social_uploader.instagram_is_configured(),
+            "detail": f"IG ID {cfg.get('IG_USER_ID')}" if social_uploader.instagram_is_configured() else "Not configured (Settings)",
+        },
+        "facebook": {
+            "ok": social_uploader.facebook_is_configured(),
+            "detail": f"Page {cfg.get('FB_PAGE_ID')}" if social_uploader.facebook_is_configured() else "Not configured (Settings)",
+        },
+        "x": {
+            "ok": social_uploader.x_is_configured(),
+            "detail": "Connected (OAuth 1.0a)" if social_uploader.x_is_configured() else "Not configured (Settings)",
         },
         "postiz": {"ok": postiz_ok, "detail": postiz_detail},
         "youtube": {"ok": bool(yt_id), "detail": yt_id or "Optional (Postiz)"},
@@ -1264,3 +1285,68 @@ def api_run_autopilot_now() -> dict[str, Any]:
     if not res.get("ok"):
         raise HTTPException(status_code=409, detail=res.get("detail", "AutoPilot already running"))
     return res
+
+
+# ---------------------------------------------------------------------------
+# Direct Instagram Reels, Facebook Reels & X (Twitter) Upload Route
+# ---------------------------------------------------------------------------
+
+class SocialUploadRequest(BaseModel):
+    platform: str  # "instagram" | "facebook" | "x" | "all"
+    clip_index: int | None = None
+
+
+@app.post("/api/projects/{video_id}/social-upload")
+def api_social_upload(video_id: str, req: SocialUploadRequest) -> dict[str, Any]:
+    reload_env()
+    manifest_path = CLIPS_DIR / video_id / "manifest.json"
+    if not manifest_path.is_file():
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    clips = [c for c in data.get("clips", []) if req.clip_index is None or c.get("index") == req.clip_index]
+    if not clips:
+        raise HTTPException(status_code=404, detail="Clip not found")
+
+    plat = req.platform.strip().lower()
+    if plat == "all":
+        platforms = []
+        if social_uploader.instagram_is_configured():
+            platforms.append("instagram")
+        if social_uploader.facebook_is_configured():
+            platforms.append("facebook")
+        if social_uploader.x_is_configured():
+            platforms.append("x")
+        if not platforms:
+            raise HTTPException(status_code=400, detail="Configure Instagram, Facebook, or X in Settings first.")
+    elif plat in ("instagram", "facebook", "x"):
+        platforms = [plat]
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported platform: {plat}")
+
+    results: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for clip in clips:
+        vpath = Path(clip["video_path"])
+        title = clip.get("title", "").strip()
+        desc = clip.get("description", "").strip()
+        caption = f"{title}\n\n{desc}" if desc and desc != title else title
+        social_links = clip.setdefault("social_posts", {})
+
+        for p in platforms:
+            try:
+                if p == "x":
+                    res = social_uploader.upload_to_x(vpath, title)
+                elif p == "facebook":
+                    res = social_uploader.upload_to_facebook_reel(vpath, caption)
+                else:
+                    res = social_uploader.upload_to_instagram_reel(vpath, caption)
+                social_links[p] = res.get("url") or "posted"
+                results.append({"clip_index": clip["index"], **res})
+            except Exception as exc:
+                errors.append(f"{p} (clip #{clip['index']}): {exc}")
+
+    manifest_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    if errors and not results:
+        raise HTTPException(status_code=400, detail=" | ".join(errors))
+    return {"ok": True, "uploaded": results, "errors": errors}
