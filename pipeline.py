@@ -68,6 +68,115 @@ def sanitize_srt(srt_path: Path) -> Path:
     return srt_path
 
 
+def _srt_ts_to_sec(ts: str) -> float:
+    h, m, rest = ts.strip().split(":")
+    s, ms = rest.replace(".", ",").split(",")
+    return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000.0
+
+
+def _sec_to_srt_ts(sec: float) -> str:
+    sec = max(0.0, sec)
+    ms = int(round((sec - int(sec)) * 1000))
+    total = int(sec)
+    if ms >= 1000:
+        total += 1
+        ms -= 1000
+    h = total // 3600
+    m = (total % 3600) // 60
+    s = total % 60
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def format_hhmmss(sec: float) -> str:
+    total = max(0, int(sec))
+    return f"{total // 3600:02d}:{(total % 3600) // 60:02d}:{total % 60:02d}"
+
+
+def pick_best_window(meta: dict[str, Any], srt_path: Path | None, window_sec: int = 1800) -> tuple[float, float, str]:
+    """
+    Automatically pick the highest-energy 30-min window from a long (>45 min) video/livestream:
+      1. YouTube 'Most Replayed' heatmap peak (if available).
+      2. Highest-hype/dialogue-density 30-min window from the SRT transcript.
+      3. Fallback: 25% into the stream (skips slow intro).
+    """
+    dur = float(meta.get("duration") or 0)
+    if dur <= window_sec:
+        return 0.0, dur, "full video"
+
+    # 1. YouTube Most Replayed heatmap
+    hm = meta.get("heatmap") or []
+    if hm:
+        peak = max(hm, key=lambda x: float(x.get("value") or 0.0))
+        mid = (float(peak.get("start_time", 0)) + float(peak.get("end_time", 0))) / 2.0
+        start = max(0.0, min(dur - window_sec, mid - window_sec / 2.0))
+        return start, start + window_sec, "YouTube Most Replayed peak"
+
+    # 2. Transcript energy/density scan (5-minute step across the stream)
+    if srt_path and srt_path.is_file():
+        cues: list[tuple[float, str]] = []
+        blocks = srt_path.read_text(encoding="utf-8", errors="replace").split("\n\n")
+        for blk in blocks:
+            lines = [l.strip() for l in blk.splitlines() if l.strip()]
+            if len(lines) >= 3 and "-->" in lines[1]:
+                try:
+                    t0 = _srt_ts_to_sec(lines[1].split("-->")[0])
+                    text = " ".join(lines[2:])
+                    cues.append((t0, text))
+                except Exception:
+                    continue
+        if cues:
+            hype_words = ("bro", "what", "wait", "no way", "crazy", "omg", "oh my", "yo", "insane", "holy", "wtf", "stop")
+            best_score = -1.0
+            best_start = min(900.0, max(0.0, dur - window_sec))
+            step = 300  # 5-min stride
+            # Skip first 10 mins of stream setup when possible
+            first_start = 600 if dur > window_sec + 900 else 0
+            for s0 in range(first_start, max(first_start + 1, int(dur - window_sec) + 1), step):
+                s1 = s0 + window_sec
+                score = 0.0
+                for t0, txt in cues:
+                    if s0 <= t0 <= s1:
+                        low = txt.lower()
+                        score += len(low.split())
+                        score += low.count("!") * 6 + low.count("?") * 3
+                        for hw in hype_words:
+                            if hw in low:
+                                score += 5
+                if score > best_score:
+                    best_score = score
+                    best_start = float(s0)
+            return best_start, min(dur, best_start + window_sec), "highest-energy transcript window"
+
+    # 3. Fallback: start 25% into the stream
+    start = max(0.0, min(dur - window_sec, dur * 0.25))
+    return start, start + window_sec, "mid-stream default window"
+
+
+def slice_srt(srt_path: Path, start_sec: float, end_sec: float) -> Path:
+    """Keep only SRT cues within [start_sec, end_sec] and shift timestamps to start at 00:00:00."""
+    blocks = srt_path.read_text(encoding="utf-8", errors="replace").split("\n\n")
+    out_blocks: list[str] = []
+    idx = 1
+    for blk in blocks:
+        lines = [l.strip() for l in blk.splitlines() if l.strip()]
+        if len(lines) < 3 or "-->" not in lines[1]:
+            continue
+        try:
+            a_str, b_str = lines[1].split("-->")
+            a = _srt_ts_to_sec(a_str)
+            b = _srt_ts_to_sec(b_str)
+        except Exception:
+            continue
+        if b < start_sec or a > end_sec:
+            continue
+        na = max(0.0, a - start_sec)
+        nb = max(na + 0.1, min(end_sec, b) - start_sec)
+        out_blocks.append(f"{idx}\n{_sec_to_srt_ts(na)} --> {_sec_to_srt_ts(nb)}\n" + "\n".join(lines[2:]))
+        idx += 1
+    srt_path.write_text("\n\n".join(out_blocks) + "\n", encoding="utf-8")
+    return srt_path
+
+
 def load_config() -> None:
     env_file = ROOT_DIR / ".env"
     if env_file.exists():

@@ -142,29 +142,7 @@ def run_job_worker(
             out_dir.mkdir(parents=True, exist_ok=True)
             (out_dir / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
 
-            dl_cmd = [
-                yt_dlp,
-                "--no-playlist",
-                "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
-                "--merge-output-format", "mp4",
-                "--newline",
-                "-o", str(out_dir / f"{video_id}.%(ext)s"),
-                source,
-            ]
-            if cookies_browser:
-                dl_cmd += ["--cookies-from-browser", cookies_browser]
-
-            proc = subprocess.Popen(dl_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                line = line.strip()
-                if line and ("[download]" in line or "[Merger]" in line or "ERROR" in line):
-                    append_log(job_id, line)
-            proc.wait()
-            if proc.returncode != 0:
-                raise RuntimeError(f"yt-dlp download exited with code {proc.returncode}")
-
-            # Best-effort subtitle fetch (never fail the job if YouTube rate-limits subtitles with HTTP 429)
+            # Step 1a: Best-effort subtitle fetch FIRST (tiny ~150KB, lets us find the hottest 30-min window on 4hr streams!)
             first_lang = sub_langs.split(",")[0].strip() or "en"
             sub_cmd = [
                 yt_dlp,
@@ -182,6 +160,54 @@ def run_job_worker(
                 sub_cmd += ["--cookies-from-browser", cookies_browser]
             sub_proc = subprocess.run(sub_cmd, capture_output=True, text=True, check=False)
 
+            srts = sorted(out_dir.glob("*.srt"))
+            srt_file: Path | None = srts[0] if srts else None
+            if srt_file:
+                pipeline.sanitize_srt(srt_file)
+
+            # Step 1b: If video is >45 min (e.g. 4hr livestream), auto-pick the hottest 30-min window!
+            duration_sec = float(meta.get("duration") or 0)
+            section_arg = None
+            slice_start = 0.0
+            slice_end = duration_sec
+            if duration_sec > 2700:
+                slice_start, slice_end, reason = pipeline.pick_best_window(meta, srt_file, window_sec=1800)
+                s_str = pipeline.format_hhmmss(slice_start)
+                e_str = pipeline.format_hhmmss(slice_end)
+                section_arg = f"*{s_str}-{e_str}"
+                append_log(
+                    job_id,
+                    f"Long video ({int(duration_sec//60)}m) detected -> auto-selecting hottest 30-min slice: {s_str} to {e_str} ({reason}).",
+                )
+
+            dl_cmd = [
+                yt_dlp,
+                "--no-playlist",
+                "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+                "--merge-output-format", "mp4",
+                "--newline",
+                "-o", str(out_dir / f"{video_id}.%(ext)s"),
+            ]
+            if section_arg:
+                dl_cmd += ["--download-sections", section_arg]
+            if cookies_browser:
+                dl_cmd += ["--cookies-from-browser", cookies_browser]
+            dl_cmd.append(source)
+
+            proc = subprocess.Popen(dl_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                line = line.strip()
+                if line and ("[download]" in line or "[Merger]" in line or "ERROR" in line):
+                    append_log(job_id, line)
+            proc.wait()
+            if proc.returncode != 0:
+                raise RuntimeError(f"yt-dlp download exited with code {proc.returncode}")
+
+            if section_arg and srt_file and srt_file.is_file():
+                pipeline.slice_srt(srt_file, slice_start, slice_end)
+                append_log(job_id, f"Synced subtitles to 30-min slice ({pipeline.format_hhmmss(slice_start)}-{pipeline.format_hhmmss(slice_end)}).")
+
             video_path = out_dir / f"{video_id}.mp4"
             if not video_path.exists():
                 mp4s = sorted(out_dir.glob("*.mp4"))
@@ -189,12 +215,9 @@ def run_job_worker(
                     raise FileNotFoundError("No .mp4 file was produced by yt-dlp.")
                 video_path = mp4s[0]
 
-            srts = sorted(out_dir.glob("*.srt"))
-            if srts:
-                pipeline.sanitize_srt(srts[0])
-            srt_path = str(srts[0]) if srts else None
+            srt_path = str(srt_file) if srt_file else None
             if srt_path:
-                append_log(job_id, f"Download complete: {video_path.name} + {srts[0].name} (captions cleaned)")
+                append_log(job_id, f"Download complete: {video_path.name} + {srt_file.name} (captions cleaned)")
             else:
                 reason = "YouTube rate-limited subtitles (429)" if "429" in (sub_proc.stderr or "") else "no subtitles available"
                 append_log(job_id, f"Download complete: {video_path.name} ({reason} — AutoClip will transcribe locally with Whisper).")
