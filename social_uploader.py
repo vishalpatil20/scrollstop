@@ -281,8 +281,20 @@ def upload_to_instagram_reel(video_path: Path, caption: str) -> dict[str, Any]:
     if not pub_resp.ok:
         raise RuntimeError(f"Instagram Reels publish failed ({pub_resp.status_code}): {pub_resp.text}")
     media_id = pub_resp.json().get("id")
+    reel_url = "https://www.instagram.com/"
+    if media_id:
+        try:
+            p_resp = requests.get(
+                f"{GRAPH_BASE}/{media_id}",
+                params={"fields": "permalink", "access_token": token},
+                timeout=15,
+            )
+            if p_resp.ok and p_resp.json().get("permalink"):
+                reel_url = p_resp.json()["permalink"]
+        except Exception:
+            pass
     return {
         "platform": "instagram",
         "id": media_id,
-        "url": "https://www.instagram.com/",
+        "url": reel_url,
     }

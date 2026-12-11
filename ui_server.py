@@ -427,18 +427,25 @@ def upload_youtube_internal(
         if log_fn:
             slot_note = f" (scheduled {publish_at})" if publish_at else ""
             log_fn(f"Uploading '{clip['title']}' directly to YouTube{slot_note}...")
-        res = youtube_uploader.upload_video(
-            video_path=vpath,
-            title=clip["title"],
-            description=clip.get("description", ""),
-            tags=clip.get("tags", ["Shorts"]),
-            visibility=visibility,
-            publish_at_iso=publish_at,
-        )
+        try:
+            res = youtube_uploader.upload_video(
+                video_path=vpath,
+                title=clip["title"],
+                description=clip.get("description", ""),
+                tags=clip.get("tags", ["Shorts"]),
+                visibility=visibility,
+                publish_at_iso=publish_at,
+            )
+        except Exception as exc:
+            clip.setdefault("social_errors", {})["youtube"] = str(exc)[:220]
+            manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+            raise
         clip["published"] = True
         clip["youtube_url"] = res.get("url")
         clip["youtube_video_id"] = res.get("youtube_video_id")
         clip["youtube_scheduled_at"] = publish_at
+        clip.setdefault("social_posts", {})["youtube"] = res.get("url") or "posted"
+        clip.setdefault("social_errors", {}).pop("youtube", None)
         results.append({"clip_index": clip["index"], "title": clip["title"], **res})
         if log_fn:
             log_fn(f"Uploaded to YouTube: {res.get('url')}")
@@ -1332,6 +1339,7 @@ def api_social_upload(video_id: str, req: SocialUploadRequest) -> dict[str, Any]
         desc = clip.get("description", "").strip()
         caption = f"{title}\n\n{desc}" if desc and desc != title else title
         social_links = clip.setdefault("social_posts", {})
+        social_errors = clip.setdefault("social_errors", {})
 
         for p in platforms:
             try:
@@ -1342,9 +1350,12 @@ def api_social_upload(video_id: str, req: SocialUploadRequest) -> dict[str, Any]
                 else:
                     res = social_uploader.upload_to_instagram_reel(vpath, caption)
                 social_links[p] = res.get("url") or "posted"
+                social_errors.pop(p, None)
                 results.append({"clip_index": clip["index"], **res})
             except Exception as exc:
-                errors.append(f"{p} (clip #{clip['index']}): {exc}")
+                err_msg = str(exc)[:220]
+                social_errors[p] = err_msg
+                errors.append(f"{p} (clip #{clip['index']}): {err_msg}")
 
     manifest_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     if errors and not results:

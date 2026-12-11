@@ -1319,6 +1319,17 @@
       loadJobs();
     }
 
+    function renderPlatformBadge(label, url, err) {
+      if (url) {
+        const href = url.startsWith("http") ? url : "#";
+        return `<a class="badge badge-completed" style="text-decoration:none; font-size:10.5px; padding:3px 8px;" href="${href}" target="_blank" title="Uploaded to ${label} (click to open)">${label} &check;</a>`;
+      }
+      if (err) {
+        return `<span class="badge badge-failed" style="font-size:10.5px; padding:3px 8px; cursor:help;" title="${escapeAttr(err)}">${label} &times;</span>`;
+      }
+      return `<span class="badge" style="font-size:10.5px; padding:3px 8px; background:var(--surface); color:var(--muted); border:1px solid var(--border);">${label} &mdash;</span>`;
+    }
+
     async function loadProjects() {
       const res = await fetch("/api/projects");
       const { projects } = await res.json();
@@ -1332,33 +1343,60 @@
         return;
       }
 
-      container.innerHTML = projects.map(proj => `
+      container.innerHTML = projects.map(proj => {
+        const total = proj.clips.length;
+        const ytDone = proj.clips.filter(c => c.youtube_url || (c.social_posts && c.social_posts.youtube)).length;
+        const igDone = proj.clips.filter(c => c.social_posts && c.social_posts.instagram).length;
+        const fbDone = proj.clips.filter(c => c.social_posts && c.social_posts.facebook).length;
+        const xDone = proj.clips.filter(c => c.social_posts && c.social_posts.x).length;
+
+        return `
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
             <div>
               <h2>${escapeHtml(proj.source_title || proj.video_id)}</h2>
-              <p class="card-sub" style="margin-bottom:0;">${proj.clips.length} clip(s) &middot; ${proj.platform}</p>
+              <p class="card-sub" style="margin-bottom:0;">
+                ${total} clip(s) &middot;
+                <span style="color:${ytDone ? '#86efac' : 'var(--muted)'};">YT ${ytDone}/${total}</span> &middot;
+                <span style="color:${igDone ? '#86efac' : 'var(--muted)'};">IG ${igDone}/${total}</span> &middot;
+                <span style="color:${fbDone ? '#86efac' : 'var(--muted)'};">FB ${fbDone}/${total}</span> &middot;
+                <span style="color:${xDone ? '#86efac' : 'var(--muted)'};">X ${xDone}/${total}</span>
+              </p>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button class="btn btn-secondary btn-sm" onclick="generateSEO('${proj.video_id}', null)">&#10024; AI Hashtags &amp; Tags</button>
-              <button class="btn btn-secondary btn-sm" onclick="applyBanner('${proj.video_id}', null)">&#127912; Add Banner (All)</button>
-              <button class="btn btn-primary btn-sm" onclick="uploadToYouTube('${proj.video_id}', null, 'now')">Upload All</button>
-              <button class="btn btn-green btn-sm" onclick="uploadToYouTube('${proj.video_id}', null, 'schedule')">Schedule All</button>
+              <button class="btn btn-secondary btn-sm" onclick="generateSEO('${proj.video_id}', null)">&#10024; AI Tags</button>
+              <button class="btn btn-secondary btn-sm" onclick="applyBanner('${proj.video_id}', null)">&#127912; Banner All</button>
+              <button class="btn btn-primary btn-sm" onclick="uploadToYouTube('${proj.video_id}', null, 'now', this)">Upload All YT</button>
+              <button class="btn btn-green btn-sm" onclick="uploadToYouTube('${proj.video_id}', null, 'schedule', this)">Schedule YT</button>
               <button class="btn btn-secondary btn-sm" style="border-color:var(--red); color:#fca5a5;" onclick="deleteProject('${proj.video_id}', '${escapeAttr(proj.source_title || proj.video_id)}')">&#128465; Delete</button>
             </div>
           </div>
 
           <div class="clips-grid">
-            ${proj.clips.map(c => `
+            ${proj.clips.map(c => {
+              const sp = c.social_posts || {};
+              const se = c.social_errors || {};
+              const ytUrl = c.youtube_url || sp.youtube || null;
+              const errEntries = Object.entries(se);
+              return `
               <div class="clip-card">
                 <div class="clip-video-wrap">
                   <video controls preload="metadata" src="${c.video_url}" ${c.cover_url ? `poster="${c.cover_url}"` : ""}></video>
                 </div>
                 <div class="clip-body">
-                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
                     <span style="font-size:11.5px; color:var(--muted); font-weight:700; letter-spacing:0.04em;">CLIP #${c.index}</span>
-                    ${c.youtube_url ? `<a class="badge badge-completed" style="text-decoration:none;" href="${c.youtube_url}" target="_blank">On YouTube &nearr;</a>` : (c.has_banner ? `<span class="badge badge-running">Banner Ready</span>` : "")}
+                    <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                      ${renderPlatformBadge("YT", ytUrl, se.youtube)}
+                      ${renderPlatformBadge("IG", sp.instagram, se.instagram)}
+                      ${renderPlatformBadge("FB", sp.facebook, se.facebook)}
+                      ${renderPlatformBadge("X", sp.x, se.x)}
+                    </div>
                   </div>
+                  ${errEntries.length ? `
+                    <div style="background:var(--red-soft); border:1px solid rgba(239,68,68,0.3); border-radius:8px; padding:8px 10px; font-size:11.5px; color:#fca5a5; line-height:1.45;">
+                      ${errEntries.map(([plat, msg]) => `<div><strong>${plat.toUpperCase()} failed:</strong> ${escapeHtml(msg)}</div>`).join("")}
+                    </div>` : ""}
                   <input type="text" id="title_${proj.video_id}_${c.index}" value="${escapeAttr(c.title)}" placeholder="YouTube Title" />
                   <textarea id="desc_${proj.video_id}_${c.index}" placeholder="Description + #hashtags">${escapeHtml(c.description || "")}</textarea>
                   <input type="text" id="tags_${proj.video_id}_${c.index}" value="${escapeAttr((c.tags || []).join(', '))}" placeholder="YouTube SEO Tags (comma-separated)" />
@@ -1366,34 +1404,42 @@
                     <button class="btn btn-secondary btn-sm" onclick="generateSEO('${proj.video_id}', ${c.index})">&#10024; Tags</button>
                     <button class="btn btn-secondary btn-sm" onclick="applyBanner('${proj.video_id}', ${c.index})">&#127912; Banner</button>
                     <button class="btn btn-secondary btn-sm" onclick="saveClipMeta('${proj.video_id}', ${c.index})">Save</button>
-                    <button class="btn btn-primary btn-sm" onclick="uploadToYouTube('${proj.video_id}', ${c.index}, 'now')">YT</button>
-                    <button class="btn btn-secondary btn-sm" onclick="uploadSocial('${proj.video_id}', ${c.index}, 'instagram')">IG</button>
-                    <button class="btn btn-secondary btn-sm" onclick="uploadSocial('${proj.video_id}', ${c.index}, 'facebook')">FB</button>
-                    <button class="btn btn-secondary btn-sm" onclick="uploadSocial('${proj.video_id}', ${c.index}, 'x')">X</button>
+                    <button class="btn ${ytUrl ? 'btn-secondary' : 'btn-primary'} btn-sm" onclick="uploadToYouTube('${proj.video_id}', ${c.index}, 'now', this)">${ytUrl ? 'YT ✓' : 'YT'}</button>
+                    <button class="btn btn-secondary btn-sm" onclick="uploadSocial('${proj.video_id}', ${c.index}, 'instagram', this)">${sp.instagram ? 'IG ✓' : 'IG'}</button>
+                    <button class="btn btn-secondary btn-sm" onclick="uploadSocial('${proj.video_id}', ${c.index}, 'facebook', this)">${sp.facebook ? 'FB ✓' : 'FB'}</button>
+                    <button class="btn btn-secondary btn-sm" onclick="uploadSocial('${proj.video_id}', ${c.index}, 'x', this)">${sp.x ? 'X ✓' : 'X'}</button>
                     <a class="btn btn-secondary btn-sm" href="${c.video_url}" download>MP4</a>
                   </div>
                 </div>
-              </div>
-            `).join("")}
+              </div>`;
+            }).join("")}
           </div>
-        </div>
-      `).join("");
+        </div>`;
+      }).join("");
     }
 
-    async function uploadSocial(videoId, clipIndex, platform) {
-      toast(`Uploading directly to ${platform.toUpperCase()}...`);
-      const res = await fetch(`/api/projects/${videoId}/social-upload`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ platform, clip_index: clipIndex }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast(`${platform.toUpperCase()} error: ` + (data.detail || "Configure credentials in Settings"));
-        return;
+    async function uploadSocial(videoId, clipIndex, platform, btnEl) {
+      const origText = btnEl ? btnEl.textContent : "";
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = "..."; }
+      toast(`Uploading Clip #${clipIndex || 'all'} to ${platform.toUpperCase()}...`);
+      try {
+        const res = await fetch(`/api/projects/${videoId}/social-upload`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ platform, clip_index: clipIndex }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          toast(`${platform.toUpperCase()} failed — see red box on clip card.`);
+        } else {
+          toast(`Posted to ${platform.toUpperCase()}!`);
+        }
+      } catch (err) {
+        toast(`${platform.toUpperCase()} network error: ${err.message}`);
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = origText; }
+        loadProjects();
       }
-      toast(`Posted to ${platform.toUpperCase()}!`);
-      loadProjects();
     }
 
     async function deleteProject(videoId, title) {
@@ -1456,22 +1502,33 @@
       else toast("Failed to save metadata.");
     }
 
-    async function uploadToYouTube(videoId, clipIndex, mode) {
+    async function uploadToYouTube(videoId, clipIndex, mode, btnEl) {
+      const origText = btnEl ? btnEl.textContent : "";
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = "..."; }
       toast("Uploading directly to YouTube...");
-      const res = await fetch(`/api/projects/${videoId}/youtube-upload`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          clip_index: clipIndex,
-          mode,
-          visibility: currentSettings.YOUTUBE_VISIBILITY || "private",
-          interval_hours: parseInt(currentSettings.POSTIZ_SCHEDULE_INTERVAL_HOURS || "4", 10),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) { toast("YouTube upload error: " + (data.detail || "Connect YouTube in Settings first")); return; }
-      toast(`Uploaded ${data.uploaded.length} clip(s) to YouTube!`);
-      loadProjects();
+      try {
+        const res = await fetch(`/api/projects/${videoId}/youtube-upload`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            clip_index: clipIndex,
+            mode,
+            visibility: currentSettings.YOUTUBE_VISIBILITY || "private",
+            interval_hours: parseInt(currentSettings.POSTIZ_SCHEDULE_INTERVAL_HOURS || "4", 10),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          toast("YouTube upload failed — see red box on clip card.");
+        } else {
+          toast(`Uploaded ${data.uploaded.length} clip(s) to YouTube!`);
+        }
+      } catch (err) {
+        toast("YouTube network error: " + err.message);
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = origText; }
+        loadProjects();
+      }
     }
 
     async function loadSettings() {
