@@ -198,31 +198,19 @@ def upload_to_facebook_reel(video_path: Path, caption: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 3. Instagram Reels Direct Upload (Graph API + 1h temp HTTPS stage)
+# 3. Instagram Reels Direct Upload (Official Meta Resumable Binary Upload)
 # ---------------------------------------------------------------------------
 
 def instagram_is_configured() -> bool:
     return bool(os.getenv("IG_USER_ID", "").strip() and os.getenv("IG_ACCESS_TOKEN", "").strip())
 
 
-def _stage_temp_public_mp4(video_path: Path) -> str:
-    """
-    Instagram Graph API requires a public HTTPS URL to pull the MP4.
-    Uploads to Litterbox (auto-deletes after 1 hour) so localhost clips work with zero server setup.
-    """
-    with video_path.open("rb") as fh:
-        resp = requests.post(
-            "https://litterbox.catbox.moe/resources/internals/api.php",
-            data={"reqtype": "fileupload", "time": "1h"},
-            files={"fileToUpload": (video_path.name, fh, "video/mp4")},
-            timeout=180,
-        )
-    if not resp.ok or not resp.text.strip().startswith("https://"):
-        raise RuntimeError(f"Temp HTTPS staging for Instagram failed: {resp.status_code} {resp.text[:200]}")
-    return resp.text.strip()
-
-
 def upload_to_instagram_reel(video_path: Path, caption: str) -> dict[str, Any]:
+    """
+    Upload an Instagram Reel directly from localhost using Meta's official
+    resumable binary upload protocol (rupload.facebook.com/ig-api-upload) —
+    no third-party file hosting needed!
+    """
     if not instagram_is_configured():
         raise ValueError("Instagram Business Account ID / Access Token not configured. Add them in Settings.")
     if not video_path.is_file():
@@ -230,16 +218,14 @@ def upload_to_instagram_reel(video_path: Path, caption: str) -> dict[str, Any]:
 
     ig_user_id = os.getenv("IG_USER_ID", "").strip()
     token = os.getenv("IG_ACCESS_TOKEN", "").strip()
+    file_size = video_path.stat().st_size
 
-    # Step 1: Stage video to auto-expiring 1h public HTTPS URL for Meta ingestion
-    public_video_url = _stage_temp_public_mp4(video_path)
-
-    # Step 2: Create IG Reels media container
+    # Step 1: Create resumable IG Reels media container
     create_resp = requests.post(
         f"{GRAPH_BASE}/{ig_user_id}/media",
         data={
             "media_type": "REELS",
-            "video_url": public_video_url,
+            "upload_type": "resumable",
             "caption": caption.strip()[:2200],
             "share_to_feed": "true",
             "access_token": token,
@@ -247,8 +233,26 @@ def upload_to_instagram_reel(video_path: Path, caption: str) -> dict[str, Any]:
         timeout=60,
     )
     if not create_resp.ok:
-        raise RuntimeError(f"Instagram Reels container failed ({create_resp.status_code}): {create_resp.text}")
-    creation_id = create_resp.json()["id"]
+        raise RuntimeError(f"Instagram Reels init failed ({create_resp.status_code}): {create_resp.text}")
+    create_data = create_resp.json()
+    creation_id = create_data["id"]
+    upload_uri = create_data.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{GRAPH_VERSION}/{creation_id}"
+
+    # Step 2: Upload MP4 bytes directly to Meta's rupload endpoint
+    with video_path.open("rb") as fh:
+        up_resp = requests.post(
+            upload_uri,
+            headers={
+                "Authorization": f"OAuth {token}",
+                "offset": "0",
+                "file_size": str(file_size),
+                "Content-Type": "application/octet-stream",
+            },
+            data=fh,
+            timeout=300,
+        )
+    if not up_resp.ok:
+        raise RuntimeError(f"Instagram Reels binary upload failed ({up_resp.status_code}): {up_resp.text}")
 
     # Step 3: Poll until Meta finishes processing the Reel
     for _ in range(36):  # up to ~3 minutes
