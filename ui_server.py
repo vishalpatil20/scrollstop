@@ -25,6 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 
+import autopilot
 import banner_overlay
 import pipeline
 import youtube_uploader
@@ -370,23 +371,30 @@ def upload_youtube_internal(
     visibility: str,
     interval_hours: int,
     log_fn=None,
+    max_clips: int | None = None,
 ) -> list[dict[str, Any]]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     clips = manifest.get("clips", [])
     targets = [c for c in clips if clip_index is None or c.get("index") == clip_index]
+    if max_clips is not None:
+        targets = targets[:max_clips]
     if not targets:
         raise ValueError("No matching clips found to upload.")
 
+    prime_slots = autopilot.compute_prime_time_slots_utc(len(targets)) if mode == "prime_time" else []
     start_time = dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=30)
     results = []
     for offset, clip in enumerate(targets):
         vpath = Path(clip["video_path"])
         publish_at = None
-        if mode == "schedule":
+        if mode == "prime_time" and offset < len(prime_slots):
+            publish_at = prime_slots[offset]
+        elif mode == "schedule":
             sched_dt = start_time + dt.timedelta(hours=offset * interval_hours)
             publish_at = sched_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         if log_fn:
-            log_fn(f"Uploading '{clip['title']}' directly to YouTube...")
+            slot_note = f" (scheduled {publish_at})" if publish_at else ""
+            log_fn(f"Uploading '{clip['title']}' directly to YouTube{slot_note}...")
         res = youtube_uploader.upload_video(
             video_path=vpath,
             title=clip["title"],
@@ -1007,3 +1015,162 @@ def serve_media(video_id: str, filename: str) -> FileResponse:
     if not str(target).startswith(str(CLIPS_DIR.resolve())) or not target.is_file():
         raise HTTPException(status_code=404, detail="Media file not found")
     return FileResponse(target)
+
+
+# ---------------------------------------------------------------------------
+# AutoPilot Automated Discovery, Clipping & US/UK Prime-Time Scheduling
+# ---------------------------------------------------------------------------
+
+_AUTOPILOT_LOCK = threading.Lock()
+_AUTOPILOT_RUNNING = False
+
+
+def run_autopilot_job(trigger: str = "schedule") -> dict[str, Any]:
+    global _AUTOPILOT_RUNNING
+    with _AUTOPILOT_LOCK:
+        if _AUTOPILOT_RUNNING:
+            return {"ok": False, "detail": "AutoPilot is already running."}
+        _AUTOPILOT_RUNNING = True
+
+    cfg = autopilot.load_config()
+    job_id = f"auto_{uuid.uuid4().hex[:8]}"
+    job = {
+        "job_id": job_id,
+        "source": "AutoPilot",
+        "title": f"AutoPilot ({trigger}): Searching for viral video...",
+        "video_id": None,
+        "platform": "youtube_shorts",
+        "stage": "queued",
+        "status": "running",
+        "progress": 5,
+        "clips_count": 0,
+        "error": None,
+        "logs": [f"[{dt.datetime.now().strftime('%H:%M:%S')}] AutoPilot started ({trigger}). Searching YouTube for viral videos..."],
+        "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "finished_at": None,
+    }
+    with JOBS_LOCK:
+        JOBS[job_id] = job
+
+    def _worker() -> None:
+        global _AUTOPILOT_RUNNING
+        try:
+            picked = autopilot.discover_viral_video(cfg)
+            append_log(
+                job_id,
+                f"Picked viral video: '{picked['title']}' ({picked['views']:,} views, {picked['duration']//60}m{picked['duration']%60:02d}s)",
+            )
+            update_job(job_id, source=picked["url"], title=f"[AutoPilot] {picked['title']}", video_id=picked["video_id"])
+
+            max_clips = int(cfg.get("max_clips", 3))
+            instruction = (
+                f"Extract {max_clips} viral high-retention Shorts (25-55 seconds each). "
+                "Start with an immediate hook, skip sponsors and slow intros, end on a punchline or reveal."
+            )
+            auto_upload = bool(cfg.get("auto_upload", True))
+            visibility = str(cfg.get("visibility", "public"))
+
+            # Mark last_run_iso up front so scheduler won't double-fire while running
+            cfg["last_run_iso"] = dt.datetime.now(dt.timezone.utc).isoformat()
+            cfg["last_video_id"] = picked["video_id"]
+            cfg["last_video_title"] = picked["title"]
+            cfg["last_status"] = "running"
+            autopilot.save_config(cfg)
+
+            run_job_worker(
+                job_id=job_id,
+                source=picked["url"],
+                platform="youtube_shorts",
+                portrait_style="auto",
+                instruction=instruction,
+                auto_publish=auto_upload,
+                publish_target="youtube",
+                publish_mode="prime_time",
+                visibility=visibility,
+                interval_hours=4,
+            )
+
+            with JOBS_LOCK:
+                final_status = JOBS.get(job_id, {}).get("status", "completed")
+                clips_made = JOBS.get(job_id, {}).get("clips_count", 0)
+
+            cfg["last_status"] = final_status
+            autopilot.save_config(cfg)
+            autopilot.record_history({
+                "run_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "trigger": trigger,
+                "video_id": picked["video_id"],
+                "title": picked["title"],
+                "url": picked["url"],
+                "views": picked["views"],
+                "clips_count": clips_made,
+                "status": final_status,
+            })
+        except Exception as exc:
+            append_log(job_id, f"AutoPilot ERROR: {exc}")
+            update_job(job_id, stage="error", status="failed", error=str(exc), finished_at=dt.datetime.now(dt.timezone.utc).isoformat())
+            cfg["last_status"] = f"failed: {exc}"
+            autopilot.save_config(cfg)
+        finally:
+            with _AUTOPILOT_LOCK:
+                _AUTOPILOT_RUNNING = False
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"ok": True, "job": job}
+
+
+def _autopilot_scheduler_loop() -> None:
+    import time
+    while True:
+        time.sleep(60)
+        try:
+            cfg = autopilot.load_config()
+            if autopilot.is_due_now(cfg) and not _AUTOPILOT_RUNNING:
+                run_autopilot_job(trigger="scheduled")
+        except Exception:
+            continue
+
+
+@app.on_event("startup")
+def _start_autopilot_scheduler() -> None:
+    threading.Thread(target=_autopilot_scheduler_loop, daemon=True).start()
+
+
+@app.get("/api/autopilot")
+def api_get_autopilot() -> dict[str, Any]:
+    cfg = autopilot.load_config()
+    slots_utc = autopilot.compute_prime_time_slots_utc(int(cfg.get("max_clips", 3)))
+    slots_ist = [
+        dt.datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(autopilot.IST).strftime("%d %b, %I:%M %p IST")
+        for s in slots_utc
+    ]
+    return {
+        "config": cfg,
+        "running": _AUTOPILOT_RUNNING,
+        "upcoming_slots_ist": slots_ist,
+        "history": autopilot.load_history()[:15],
+    }
+
+
+@app.post("/api/autopilot/config")
+def api_save_autopilot(payload: dict[str, Any]) -> dict[str, Any]:
+    cfg = autopilot.load_config()
+    for key in ("enabled", "interval_hours", "run_time_ist", "max_clips", "auto_upload", "visibility", "min_views"):
+        if key in payload:
+            cfg[key] = payload[key]
+    if "queries" in payload:
+        raw_q = payload["queries"]
+        if isinstance(raw_q, str):
+            cfg["queries"] = [line.strip() for line in raw_q.splitlines() if line.strip()]
+        elif isinstance(raw_q, list):
+            cfg["queries"] = [str(x).strip() for x in raw_q if str(x).strip()]
+    autopilot.save_config(cfg)
+    return {"ok": True, "config": cfg}
+
+
+@app.post("/api/autopilot/run-now")
+def api_run_autopilot_now() -> dict[str, Any]:
+    res = run_autopilot_job(trigger="manual")
+    if not res.get("ok"):
+        raise HTTPException(status_code=409, detail=res.get("detail", "AutoPilot already running"))
+    return res

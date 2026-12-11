@@ -446,6 +446,7 @@
       <div class="tabs">
         <button class="tab-btn active" onclick="switchTab('create')">Create Clips</button>
         <button class="tab-btn" onclick="switchTab('clips')">My Clips</button>
+        <button class="tab-btn" onclick="switchTab('autopilot')">AutoPilot</button>
         <button class="tab-btn" onclick="switchTab('health')">Health</button>
         <button class="tab-btn" onclick="switchTab('settings')">Settings</button>
       </div>
@@ -564,7 +565,87 @@
       <div id="projectsContainer"></div>
     </section>
 
-    <!-- ==================== TAB 3: HEALTH ==================== -->
+    <!-- ==================== TAB 3: AUTOPILOT ==================== -->
+    <section id="tab-autopilot" class="hidden">
+      <div class="card" style="border-color: rgba(229, 45, 45, 0.35);">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+          <div>
+            <h2>AutoPilot &mdash; Hands-Free Viral Clipping &amp; US/UK Scheduling</h2>
+            <p class="card-sub" style="margin-bottom:0;">Automatically finds a fresh viral video every 24h or 48h, generates 3 Shorts with clean captions + SEO tags + your ScrollStop banner, and schedules them for US &amp; UK peak scrolling hours.</p>
+          </div>
+          <button class="btn btn-primary" id="apRunBtn" onclick="runAutoPilotNow()">Run AutoPilot Now</button>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <strong>Enable Automatic Schedule</strong>
+            <span id="apStatusSub">Runs automatically when ScrollStop Studio is open.</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ap_enabled" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="grid-4">
+          <div class="field">
+            <label>Run Frequency</label>
+            <select id="ap_interval">
+              <option value="24">Every 24 Hours (Daily)</option>
+              <option value="48">Every 48 Hours (Every 2 Days)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Run Time (IST)</label>
+            <input type="text" id="ap_time" value="15:00" placeholder="15:00 (3:00 PM IST)" />
+          </div>
+          <div class="field">
+            <label>Clips Per Run</label>
+            <select id="ap_max_clips">
+              <option value="3" selected>3 Clips (Recommended)</option>
+              <option value="4">4 Clips</option>
+              <option value="5">5 Clips</option>
+              <option value="6">6 Clips (Max Free Quota)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Min Video Views</label>
+            <input type="number" id="ap_min_views" value="50000" min="1000" step="10000" />
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <strong>Auto-Upload &amp; Schedule for US / UK Prime Time</strong>
+            <span>Schedules natively on YouTube at <strong>6:30 PM IST</strong> (8 AM EST / 1 PM UK), <strong>10:30 PM IST</strong> (12 PM EST / 5 PM UK), and <strong>3:30 AM IST</strong> (5 PM EST / 10 PM UK) &mdash; publishes even when your laptop is off.</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ap_auto_upload" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="field">
+          <label>Viral Video Search Topics (One per line)</label>
+          <textarea id="ap_queries" style="min-height:92px;" placeholder="viral podcast interview highlights&#10;trending tech review&#10;best gaming stream moments"></textarea>
+        </div>
+
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <button class="btn btn-primary" onclick="saveAutoPilot()">Save AutoPilot Settings</button>
+          <span id="apSlotsPreview" style="font-size:12px; color:var(--muted);"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>AutoPilot Run History</h2>
+        <p class="card-sub">Videos already processed by AutoPilot (never duplicated).</p>
+        <div id="apHistoryList">
+          <div class="empty-state" style="padding:24px;">No AutoPilot runs yet. Configure your topics above and click <strong>Run AutoPilot Now</strong> or enable the daily schedule.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: HEALTH ==================== -->
     <section id="tab-health" class="hidden">
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
@@ -811,13 +892,93 @@
 
     function switchTab(name) {
       activeTab = name;
-      ["create", "clips", "health", "settings"].forEach((t, i) => {
+      ["create", "clips", "autopilot", "health", "settings"].forEach((t, i) => {
         document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== name);
         document.querySelectorAll(".tab-btn")[i].classList.toggle("active", t === name);
       });
       if (name === "clips") loadProjects();
+      if (name === "autopilot") loadAutoPilot();
       if (name === "health") loadHealthTab();
       if (name === "settings") loadSettings();
+    }
+
+    async function loadAutoPilot() {
+      const res = await fetch("/api/autopilot");
+      if (!res.ok) return;
+      const data = await res.json();
+      const c = data.config || {};
+      document.getElementById("ap_enabled").checked = !!c.enabled;
+      document.getElementById("ap_interval").value = String(c.interval_hours || 24);
+      document.getElementById("ap_time").value = c.run_time_ist || "15:00";
+      document.getElementById("ap_max_clips").value = String(c.max_clips || 3);
+      document.getElementById("ap_min_views").value = c.min_views || 50000;
+      document.getElementById("ap_auto_upload").checked = c.auto_upload !== false;
+      document.getElementById("ap_queries").value = (c.queries || []).join("\n");
+
+      const statusText = data.running
+        ? "AutoPilot is currently running — check Pipeline Activity or Health!"
+        : (c.enabled
+          ? `Active: runs every ${c.interval_hours || 24}h at ${c.run_time_ist || '15:00'} IST (Last: ${c.last_status || 'none'})`
+          : "Paused — toggle on and click Save to enable automatic runs.");
+      document.getElementById("apStatusSub").textContent = statusText;
+      document.getElementById("apSlotsPreview").textContent = data.upcoming_slots_ist && data.upcoming_slots_ist.length
+        ? "Next US/UK slots: " + data.upcoming_slots_ist.join("  •  ")
+        : "";
+
+      const hist = data.history || [];
+      document.getElementById("apHistoryList").innerHTML = hist.length
+        ? hist.map(h => `
+            <div class="proc-row">
+              <div style="min-width:0;">
+                <strong>${escapeHtml(h.title)}</strong>
+                <div class="proc-cmd">${(h.views || 0).toLocaleString()} views &middot; ${h.clips_count || 0} clips &middot; ${escapeHtml(h.trigger)} &middot; ${escapeHtml((h.run_at || "").slice(0, 16).replace("T", " "))} UTC</div>
+              </div>
+              <span class="badge ${h.status === 'completed' ? 'badge-completed' : 'badge-failed'}">${escapeHtml(h.status)}</span>
+            </div>
+          `).join("")
+        : '<div class="empty-state" style="padding:22px;">No AutoPilot runs yet.</div>';
+    }
+
+    async function saveAutoPilot() {
+      const payload = {
+        enabled: document.getElementById("ap_enabled").checked,
+        interval_hours: parseInt(document.getElementById("ap_interval").value, 10),
+        run_time_ist: document.getElementById("ap_time").value.trim() || "15:00",
+        max_clips: parseInt(document.getElementById("ap_max_clips").value, 10),
+        min_views: parseInt(document.getElementById("ap_min_views").value, 10) || 50000,
+        auto_upload: document.getElementById("ap_auto_upload").checked,
+        queries: document.getElementById("ap_queries").value,
+      };
+      const res = await fetch("/api/autopilot/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        toast("AutoPilot schedule saved!");
+        loadAutoPilot();
+      } else {
+        toast("Failed to save AutoPilot settings.");
+      }
+    }
+
+    async function runAutoPilotNow() {
+      const btn = document.getElementById("apRunBtn");
+      btn.disabled = true;
+      btn.textContent = "Starting...";
+      try {
+        const res = await fetch("/api/autopilot/run-now", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Could not start AutoPilot");
+        toast("AutoPilot started! Searching for a viral video...");
+        switchTab("create");
+        loadJobs();
+      } catch (err) {
+        toast("AutoPilot error: " + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Run AutoPilot Now";
+      }
     }
 
     function togglePublishOptions() {
