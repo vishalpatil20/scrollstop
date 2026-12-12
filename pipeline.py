@@ -177,6 +177,30 @@ def slice_srt(srt_path: Path, start_sec: float, end_sec: float) -> Path:
     return srt_path
 
 
+def transcribe_to_srt(video_path: Path, out_srt: Path, log_fn: Any = None) -> Path:
+    """Transcribe a video locally using faster-whisper (auto-downloads 'base' model on first run)."""
+    from faster_whisper import WhisperModel
+
+    if log_fn:
+        log_fn("Local Whisper: loading 'base' model (first run downloads ~145 MB automatically)...")
+    model = WhisperModel("base", device="cpu", compute_type="int8")
+    if log_fn:
+        log_fn(f"Local Whisper: transcribing {video_path.name}...")
+    segments, _ = model.transcribe(str(video_path), vad_filter=True)
+    blocks: list[str] = []
+    for idx, seg in enumerate(segments, start=1):
+        text = (seg.text or "").strip()
+        if not text:
+            continue
+        blocks.append(f"{idx}\n{_sec_to_srt_ts(seg.start)} --> {_sec_to_srt_ts(seg.end)}\n{text}")
+    if not blocks:
+        raise RuntimeError("Local Whisper produced no speech segments from the video.")
+    out_srt.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
+    if log_fn:
+        log_fn(f"Local Whisper: saved {len(blocks)} subtitle lines to {out_srt.name}")
+    return out_srt
+
+
 def load_config() -> None:
     env_file = ROOT_DIR / ".env"
     if env_file.exists():

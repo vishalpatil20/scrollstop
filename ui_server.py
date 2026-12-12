@@ -205,10 +205,19 @@ def run_job_worker(
 
             proc = subprocess.Popen(dl_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             assert proc.stdout is not None
+            last_ffmpeg_log = 0.0
             for line in proc.stdout:
                 line = line.strip()
-                if line and ("[download]" in line or "[Merger]" in line or "ERROR" in line):
+                if not line:
+                    continue
+                if "[download]" in line or "[Merger]" in line or "ERROR" in line:
                     append_log(job_id, line)
+                elif "time=" in line and "bitrate=" in line:
+                    import time as _t
+                    now = _t.monotonic()
+                    if now - last_ffmpeg_log >= 15.0:
+                        last_ffmpeg_log = now
+                        append_log(job_id, f"[ffmpeg] {line}")
             proc.wait()
             if proc.returncode != 0:
                 raise RuntimeError(f"yt-dlp download exited with code {proc.returncode}")
@@ -229,7 +238,7 @@ def run_job_worker(
                 append_log(job_id, f"Download complete: {video_path.name} + {srt_file.name} (captions cleaned)")
             else:
                 reason = "YouTube rate-limited subtitles (429)" if "429" in (sub_proc.stderr or "") else "no subtitles available"
-                append_log(job_id, f"Download complete: {video_path.name} ({reason} — AutoClip will transcribe locally with Whisper).")
+                append_log(job_id, f"Download complete: {video_path.name} ({reason} — transcribing locally with Whisper)...")
         else:
             p = Path(source).resolve()
             video_id = p.stem
@@ -238,6 +247,15 @@ def run_job_worker(
             srt_path = None
             update_job(job_id, title=title, video_id=video_id, stage="download", progress=30)
             append_log(job_id, f"Using local video file: {p.name}")
+
+        if not srt_path:
+            update_job(job_id, stage="download", progress=38)
+            generated_srt = pipeline.transcribe_to_srt(
+                video_path,
+                video_path.with_suffix(".en.srt"),
+                log_fn=lambda msg: append_log(job_id, msg),
+            )
+            srt_path = str(generated_srt)
 
         # Stage 2: AI Clipping with AutoClip
         update_job(job_id, stage="clip", progress=45)
