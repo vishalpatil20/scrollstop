@@ -186,15 +186,23 @@ def transcribe_to_srt(video_path: Path, out_srt: Path, log_fn: Any = None) -> Pa
     model = WhisperModel("base", device="cpu", compute_type="int8")
     if log_fn:
         log_fn(f"Local Whisper: transcribing {video_path.name}...")
-    segments, _ = model.transcribe(str(video_path), vad_filter=True)
-    blocks: list[str] = []
-    for idx, seg in enumerate(segments, start=1):
-        text = (seg.text or "").strip()
-        if not text:
-            continue
-        blocks.append(f"{idx}\n{_sec_to_srt_ts(seg.start)} --> {_sec_to_srt_ts(seg.end)}\n{text}")
+
+    def _collect(use_vad: bool) -> list[str]:
+        segs, _ = model.transcribe(str(video_path), vad_filter=use_vad)
+        out: list[str] = []
+        for idx, seg in enumerate(segs, start=1):
+            text = (seg.text or "").strip()
+            if text:
+                out.append(f"{idx}\n{_sec_to_srt_ts(seg.start)} --> {_sec_to_srt_ts(seg.end)}\n{text}")
+        return out
+
+    blocks = _collect(True)
     if not blocks:
-        raise RuntimeError("Local Whisper produced no speech segments from the video.")
+        if log_fn:
+            log_fn("Local Whisper: retrying without VAD filter (audio may have music/low speech)...")
+        blocks = _collect(False)
+    if not blocks:
+        raise RuntimeError("No speech detected in this video (pure music or silent audio). AutoClip needs a video with talking/commentary.")
     out_srt.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
     if log_fn:
         log_fn(f"Local Whisper: saved {len(blocks)} subtitle lines to {out_srt.name}")
