@@ -108,6 +108,34 @@ def update_job(job_id: str, **kwargs: Any) -> None:
             JOBS[job_id].update(kwargs)
 
 
+def _convert_to_quick_short(src_video: Path, dst_video: Path, dst_cover: Path) -> None:
+    """Convert any short clip directly to 1080x1920 (9:16) vertical MP4 with blurred background fill."""
+    vf = (
+        "[0:v]split=2[bg][fg];"
+        "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg2];"
+        "[fg]scale=1080:1920:force_original_aspect_ratio=decrease[fg2];"
+        "[bg2][fg2]overlay=(W-w)/2:(H-h)/2,setsar=1[v]"
+    )
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(src_video),
+        "-filter_complex", vf,
+        "-map", "[v]",
+        "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k",
+        "-movflags", "+faststart",
+        str(dst_video),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"FFmpeg 9:16 conversion failed: {proc.stderr[-300:]}")
+    subprocess.run(
+        ["ffmpeg", "-y", "-ss", "1", "-i", str(dst_video), "-frames:v", "1", "-q:v", "2", str(dst_cover)],
+        capture_output=True, text=True, check=False,
+    )
+
+
 def run_job_worker(
     job_id: str,
     source: str,
@@ -119,6 +147,7 @@ def run_job_worker(
     publish_mode: str,
     visibility: str,
     interval_hours: int,
+    quick_short: bool = False,
 ) -> None:
     try:
         reload_env()
@@ -152,27 +181,30 @@ def run_job_worker(
             (out_dir / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
 
             # Step 1a: Best-effort subtitle fetch FIRST (tiny ~150KB, lets us find the hottest 30-min window on 4hr streams!)
-            first_lang = sub_langs.split(",")[0].strip() or "en"
-            sub_cmd = [
-                yt_dlp,
-                "--no-playlist",
-                "--skip-download",
-                "--ignore-errors",
-                "--write-subs",
-                "--write-auto-subs",
-                "--sub-langs", first_lang,
-                "--convert-subs", "srt",
-                "-o", str(out_dir / f"{video_id}.%(ext)s"),
-                source,
-            ]
-            if cookies_browser:
-                sub_cmd += ["--cookies-from-browser", cookies_browser]
-            sub_proc = subprocess.run(sub_cmd, capture_output=True, text=True, check=False)
+            sub_proc = None
+            srt_file: Path | None = None
+            if not quick_short:
+                first_lang = sub_langs.split(",")[0].strip() or "en"
+                sub_cmd = [
+                    yt_dlp,
+                    "--no-playlist",
+                    "--skip-download",
+                    "--ignore-errors",
+                    "--write-subs",
+                    "--write-auto-subs",
+                    "--sub-langs", first_lang,
+                    "--convert-subs", "srt",
+                    "-o", str(out_dir / f"{video_id}.%(ext)s"),
+                    source,
+                ]
+                if cookies_browser:
+                    sub_cmd += ["--cookies-from-browser", cookies_browser]
+                sub_proc = subprocess.run(sub_cmd, capture_output=True, text=True, check=False)
 
-            srts = sorted(out_dir.glob("*.srt"))
-            srt_file: Path | None = srts[0] if srts else None
-            if srt_file:
-                pipeline.sanitize_srt(srt_file)
+                srts = sorted(out_dir.glob("*.srt"))
+                srt_file = srts[0] if srts else None
+                if srt_file:
+                    pipeline.sanitize_srt(srt_file)
 
             # Step 1b: If video is >45 min (e.g. 4hr livestream), auto-pick the hottest 30-min window!
             duration_sec = float(meta.get("duration") or 0)
@@ -234,10 +266,12 @@ def run_job_worker(
                 video_path = mp4s[0]
 
             srt_path = str(srt_file) if srt_file else None
-            if srt_path:
+            if quick_short:
+                append_log(job_id, f"Download complete: {video_path.name} (Quick Short mode — skipping Whisper & AutoClip)")
+            elif srt_path:
                 append_log(job_id, f"Download complete: {video_path.name} + {srt_file.name} (captions cleaned)")
             else:
-                reason = "YouTube rate-limited subtitles (429)" if "429" in (sub_proc.stderr or "") else "no subtitles available"
+                reason = "YouTube rate-limited subtitles (429)" if (sub_proc and "429" in (sub_proc.stderr or "")) else "no subtitles available"
                 append_log(job_id, f"Download complete: {video_path.name} ({reason} — transcribing locally with Whisper)...")
         else:
             p = Path(source).resolve()
@@ -248,101 +282,122 @@ def run_job_worker(
             update_job(job_id, title=title, video_id=video_id, stage="download", progress=30)
             append_log(job_id, f"Using local video file: {p.name}")
 
-        if not srt_path:
-            update_job(job_id, stage="download", progress=38)
-            generated_srt = pipeline.transcribe_to_srt(
-                video_path,
-                video_path.with_suffix(".en.srt"),
-                log_fn=lambda msg: append_log(job_id, msg),
-            )
-            srt_path = str(generated_srt)
-
-        # Stage 2: AI Clipping with AutoClip
-        update_job(job_id, stage="clip", progress=45)
-        append_log(job_id, f"Stage 2/3 (AutoClip): Analyzing & generating {platform} clips...")
-
-        autoclip_bin = pipeline.get_bin("autoclip")
-        env = pipeline.build_autoclip_env()
-        data_dir = env["AUTOCLIP_DATA_DIR"]
-
-        cmd = [
-            autoclip_bin,
-            "-v",
-            "--data-dir", data_dir,
-            "produce",
-            str(video_path),
-            "--platform", platform,
-            "--name", title[:80],
-            "--portrait-style", portrait_style,
-            "--timeout", "1800",
-            "--json",
-        ]
-        if srt_path:
-            cmd += ["--srt", srt_path]
-        if instruction.strip():
-            cmd += ["--instruction", instruction.strip()]
-
-        ac_proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        update_job(job_id, pid=ac_proc.pid)
-        assert ac_proc.stderr is not None
-        for line in ac_proc.stderr:
-            line = line.strip()
-            if line:
-                append_log(job_id, f"[autoclip] {line}")
-        stdout_data = ac_proc.stdout.read() if ac_proc.stdout else ""
-        ac_proc.wait()
-
-        if not stdout_data.strip():
-            raise RuntimeError(f"AutoClip returned empty output (exit={ac_proc.returncode}). Check your AI API key in Settings.")
-
-        result = json.loads(stdout_data)
-        if not result.get("ok"):
-            err_msg = result.get("error") or result.get("error_code") or json.dumps(result, ensure_ascii=False)
-            raise RuntimeError(f"AutoClip failed: {err_msg}")
-
         clip_out_dir = CLIPS_DIR / video_id
         clip_out_dir.mkdir(parents=True, exist_ok=True)
         clips: list[dict[str, Any]] = []
 
-        for idx, item in enumerate(result.get("outputs", []), start=1):
-            if item.get("status") != "completed" or not item.get("video_path"):
-                continue
-            src_video = Path(item["video_path"])
-            if not src_video.is_file():
-                continue
-
-            dst_video = clip_out_dir / f"clip_{idx:02d}_{src_video.name}"
-            shutil.copy2(src_video, dst_video)
-
-            dst_cover = None
-            if item.get("cover_path") and Path(item["cover_path"]).is_file():
-                src_cover = Path(item["cover_path"])
-                dst_cover = clip_out_dir / f"clip_{idx:02d}_cover{src_cover.suffix}"
-                shutil.copy2(src_cover, dst_cover)
-
-            post_meta = item.get("post") or {}
-            res_meta = item.get("result") or {}
-            clip_title = post_meta.get("title") or res_meta.get("title") or f"{title[:70]} - Clip {idx}"
-            clip_desc = post_meta.get("description") or post_meta.get("body") or post_meta.get("content") or clip_title
-            raw_tags = post_meta.get("tags") or post_meta.get("hashtags") or ["Shorts"]
-            if isinstance(raw_tags, str):
-                tags = [t.strip().lstrip("#") for t in raw_tags.split(",") if t.strip()]
-            else:
-                tags = [str(t).strip().lstrip("#") for t in raw_tags if str(t).strip()]
-
+        if quick_short:
+            update_job(job_id, stage="clip", progress=55)
+            append_log(job_id, "Stage 2/3 (Quick Short): Formatting video to 9:16 vertical...")
+            dst_video = clip_out_dir / f"clip_01_{video_id}.mp4"
+            dst_cover = clip_out_dir / "clip_01_cover.jpg"
+            _convert_to_quick_short(video_path, dst_video, dst_cover)
+            clip_title = (instruction.strip() or title)[:100]
             clips.append({
-                "index": idx,
-                "id": item.get("id", f"clip_{idx}"),
-                "platform": item.get("strategy_id", platform),
-                "title": clip_title[:100],
-                "description": clip_desc,
-                "tags": tags[:15],
+                "index": 1,
+                "id": f"quick_{video_id}",
+                "platform": platform,
+                "title": clip_title,
+                "description": title,
+                "tags": ["Shorts", "Viral"],
                 "video_path": str(dst_video),
                 "video_filename": dst_video.name,
-                "cover_path": str(dst_cover) if dst_cover else None,
-                "cover_filename": dst_cover.name if dst_cover else None,
+                "cover_path": str(dst_cover) if dst_cover.is_file() else None,
+                "cover_filename": dst_cover.name if dst_cover.is_file() else None,
                 "published": False,
             })
+        else:
+            if not srt_path:
+                update_job(job_id, stage="download", progress=38)
+                generated_srt = pipeline.transcribe_to_srt(
+                    video_path,
+                    video_path.with_suffix(".en.srt"),
+                    log_fn=lambda msg: append_log(job_id, msg),
+                )
+                srt_path = str(generated_srt)
+
+            # Stage 2: AI Clipping with AutoClip
+            update_job(job_id, stage="clip", progress=45)
+            append_log(job_id, f"Stage 2/3 (AutoClip): Analyzing & generating {platform} clips...")
+
+            autoclip_bin = pipeline.get_bin("autoclip")
+            env = pipeline.build_autoclip_env()
+            data_dir = env["AUTOCLIP_DATA_DIR"]
+
+            cmd = [
+                autoclip_bin,
+                "-v",
+                "--data-dir", data_dir,
+                "produce",
+                str(video_path),
+                "--platform", platform,
+                "--name", title[:80],
+                "--portrait-style", portrait_style,
+                "--timeout", "1800",
+                "--json",
+            ]
+            if srt_path:
+                cmd += ["--srt", srt_path]
+            if instruction.strip():
+                cmd += ["--instruction", instruction.strip()]
+
+            ac_proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            update_job(job_id, pid=ac_proc.pid)
+            assert ac_proc.stderr is not None
+            for line in ac_proc.stderr:
+                line = line.strip()
+                if line:
+                    append_log(job_id, f"[autoclip] {line}")
+            stdout_data = ac_proc.stdout.read() if ac_proc.stdout else ""
+            ac_proc.wait()
+
+            if not stdout_data.strip():
+                raise RuntimeError(f"AutoClip returned empty output (exit={ac_proc.returncode}). Check your AI API key in Settings.")
+
+            result = json.loads(stdout_data)
+            if not result.get("ok"):
+                err_msg = result.get("error") or result.get("error_code") or json.dumps(result, ensure_ascii=False)
+                raise RuntimeError(f"AutoClip failed: {err_msg}")
+
+            for idx, item in enumerate(result.get("outputs", []), start=1):
+                if item.get("status") != "completed" or not item.get("video_path"):
+                    continue
+                src_video = Path(item["video_path"])
+                if not src_video.is_file():
+                    continue
+
+                dst_video = clip_out_dir / f"clip_{idx:02d}_{src_video.name}"
+                shutil.copy2(src_video, dst_video)
+
+                dst_cover = None
+                if item.get("cover_path") and Path(item["cover_path"]).is_file():
+                    src_cover = Path(item["cover_path"])
+                    dst_cover = clip_out_dir / f"clip_{idx:02d}_cover{src_cover.suffix}"
+                    shutil.copy2(src_cover, dst_cover)
+
+                post_meta = item.get("post") or {}
+                res_meta = item.get("result") or {}
+                clip_title = post_meta.get("title") or res_meta.get("title") or f"{title[:70]} - Clip {idx}"
+                clip_desc = post_meta.get("description") or post_meta.get("body") or post_meta.get("content") or clip_title
+                raw_tags = post_meta.get("tags") or post_meta.get("hashtags") or ["Shorts"]
+                if isinstance(raw_tags, str):
+                    tags = [t.strip().lstrip("#") for t in raw_tags.split(",") if t.strip()]
+                else:
+                    tags = [str(t).strip().lstrip("#") for t in raw_tags if str(t).strip()]
+
+                clips.append({
+                    "index": idx,
+                    "id": item.get("id", f"clip_{idx}"),
+                    "platform": item.get("strategy_id", platform),
+                    "title": clip_title[:100],
+                    "description": clip_desc,
+                    "tags": tags[:15],
+                    "video_path": str(dst_video),
+                    "video_filename": dst_video.name,
+                    "cover_path": str(dst_cover) if dst_cover else None,
+                    "cover_filename": dst_cover.name if dst_cover else None,
+                    "published": False,
+                })
 
         # Auto-enrich every clip with high-performing YouTube hashtags & SEO tags
         if clips:
@@ -864,6 +919,7 @@ async def create_job(
     publish_mode: str = Form("schedule"),
     visibility: str = Form("private"),
     interval_hours: int = Form(4),
+    quick_short: bool = Form(False),
 ) -> dict[str, Any]:
     source = source_url.strip()
     if file and file.filename:
@@ -897,7 +953,7 @@ async def create_job(
 
     t = threading.Thread(
         target=run_job_worker,
-        args=(job_id, source, platform, portrait_style, instruction, auto_publish, publish_target, publish_mode, visibility, interval_hours),
+        args=(job_id, source, platform, portrait_style, instruction, auto_publish, publish_target, publish_mode, visibility, interval_hours, quick_short),
         daemon=True,
     )
     t.start()

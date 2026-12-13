@@ -499,6 +499,17 @@
 
         <div class="toggle-row">
           <div>
+            <strong>Quick Short (No AI Cut + Banner)</strong>
+            <span>For short X / sports / viral clips (&lt;60s) with no dialogue: skips AI cutting, formats to 9:16 vertical, and adds your ScrollStop banner.</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="quickShort" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="toggle-row">
+          <div>
             <strong>Auto-Upload to YouTube after clipping</strong>
             <span>Leave off to preview, edit titles &amp; tags in "My Clips" before uploading.</span>
           </div>
@@ -1249,6 +1260,7 @@
       fd.append("platform", document.getElementById("platform").value);
       fd.append("portrait_style", document.getElementById("portraitStyle").value);
       fd.append("instruction", document.getElementById("instruction").value);
+      fd.append("quick_short", document.getElementById("quickShort").checked ? "true" : "false");
       fd.append("auto_publish", document.getElementById("autoPublish").checked ? "true" : "false");
       fd.append("publish_target", document.getElementById("publishTarget").value);
       fd.append("publish_mode", document.getElementById("publishMode").value);
