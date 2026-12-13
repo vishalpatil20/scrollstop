@@ -285,6 +285,7 @@ def run_job_worker(
         clip_out_dir = CLIPS_DIR / video_id
         clip_out_dir.mkdir(parents=True, exist_ok=True)
         clips: list[dict[str, Any]] = []
+        result: dict[str, Any] = {}
 
         if quick_short:
             update_job(job_id, stage="clip", progress=55)
