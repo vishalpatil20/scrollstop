@@ -75,6 +75,8 @@ SETTINGS_KEYS = [
     "FB_PAGE_ACCESS_TOKEN",
     "IG_USER_ID",
     "IG_ACCESS_TOKEN",
+    "META_APP_ID",
+    "META_APP_SECRET",
     "POSTIZ_API_URL",
     "POSTIZ_API_KEY",
     "POSTIZ_YOUTUBE_INTEGRATION_ID",
@@ -886,6 +888,111 @@ def save_settings(payload: dict[str, str]) -> dict[str, Any]:
             set_key(str(ENV_FILE), key, str(payload[key]).strip())
     reload_env()
     return {"ok": True}
+
+
+class MetaPermanentTokenRequest(BaseModel):
+    app_id: str | None = None
+    app_secret: str | None = None
+    short_token: str | None = None
+
+
+@app.post("/api/meta/make-permanent")
+def make_meta_token_permanent(req: MetaPermanentTokenRequest) -> dict[str, Any]:
+    """Exchange a short-lived Graph API Explorer User token into a never-expiring Page Access Token."""
+    cfg = reload_env()
+    app_id = (req.app_id or cfg.get("META_APP_ID") or "").strip()
+    app_secret = (req.app_secret or cfg.get("META_APP_SECRET") or "").strip()
+    short_token = (
+        req.short_token
+        or cfg.get("IG_ACCESS_TOKEN")
+        or cfg.get("FB_PAGE_ACCESS_TOKEN")
+        or ""
+    ).strip()
+    if not app_id or not app_secret or not short_token:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter Meta App ID, App Secret, and a fresh Graph API Explorer token first.",
+        )
+
+    # 1. Exchange short-lived user token -> 60-day long-lived user token
+    r1 = requests.get(
+        "https://graph.facebook.com/v21.0/oauth/access_token",
+        params={
+            "grant_type": "fb_exchange_token",
+            "client_id": app_id,
+            "client_secret": app_secret,
+            "fb_exchange_token": short_token,
+        },
+        timeout=20,
+    )
+    if not r1.ok:
+        raise HTTPException(status_code=400, detail=f"Token exchange failed: {r1.text}")
+    long_user_token = (r1.json().get("access_token") or "").strip()
+    if not long_user_token:
+        raise HTTPException(status_code=400, detail=f"No access_token returned: {r1.text}")
+
+    # 2. Fetch /me/accounts with long-lived user token -> returns NEVER-EXPIRING Page Access Token
+    r2 = requests.get(
+        "https://graph.facebook.com/v21.0/me/accounts",
+        params={
+            "fields": "id,name,access_token,instagram_business_account",
+            "access_token": long_user_token,
+        },
+        timeout=20,
+    )
+    if not r2.ok:
+        raise HTTPException(status_code=400, detail=f"Failed to fetch Pages: {r2.text}")
+    pages = r2.json().get("data") or []
+    if not pages:
+        raise HTTPException(
+            status_code=400,
+            detail="No Facebook Pages returned. Make sure pages_show_list & business_management permissions are selected.",
+        )
+
+    wanted_page_id = (cfg.get("FB_PAGE_ID") or "").strip()
+    page = next((p for p in pages if p.get("id") == wanted_page_id), pages[0])
+    page_id = page.get("id", "")
+    page_name = page.get("name", page_id)
+    page_token = (page.get("access_token") or "").strip()
+    ig_id = (page.get("instagram_business_account") or {}).get("id") or cfg.get("IG_USER_ID", "").strip()
+
+    # Check if the never-expiring page token also works for IG Graph API
+    ig_token = long_user_token
+    ig_permanent = False
+    if ig_id and page_token:
+        r_ig = requests.get(
+            f"https://graph.facebook.com/v21.0/{ig_id}",
+            params={"fields": "id,username", "access_token": page_token},
+            timeout=15,
+        )
+        if r_ig.ok:
+            ig_token = page_token
+            ig_permanent = True
+
+    if not ENV_FILE.exists():
+        ENV_FILE.touch()
+    set_key(str(ENV_FILE), "META_APP_ID", app_id)
+    set_key(str(ENV_FILE), "META_APP_SECRET", app_secret)
+    if page_id:
+        set_key(str(ENV_FILE), "FB_PAGE_ID", page_id)
+    if page_token:
+        set_key(str(ENV_FILE), "FB_PAGE_ACCESS_TOKEN", page_token)
+    if ig_id:
+        set_key(str(ENV_FILE), "IG_USER_ID", ig_id)
+    if ig_token:
+        set_key(str(ENV_FILE), "IG_ACCESS_TOKEN", ig_token)
+    reload_env()
+
+    return {
+        "ok": True,
+        "page_id": page_id,
+        "page_name": page_name,
+        "fb_permanent": True,
+        "ig_id": ig_id,
+        "ig_permanent": ig_permanent,
+        "fb_token": page_token,
+        "ig_token": ig_token,
+    }
 
 
 class PostizChannelRequest(BaseModel):

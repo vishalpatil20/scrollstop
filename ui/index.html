@@ -861,6 +861,29 @@
           </div>
         </div>
 
+        <div style="background:rgba(255,255,255,0.02); border:1px solid var(--border); border-radius:10px; padding:12px 14px; margin:8px 0 14px;">
+          <div style="font-size:12px; font-weight:700; color:var(--text); margin-bottom:4px;">Make Meta Token Permanent (Never Expires)</div>
+          <div style="font-size:11.5px; color:var(--muted); margin-bottom:10px;">Graph API Explorer tokens expire in ~2 hours. Paste your App ID, App Secret (from Meta Developers &rarr; App Settings &rarr; Basic), and a fresh Explorer token once to convert it into a never-expiring Page token.</div>
+          <div class="grid-3">
+            <div class="field">
+              <label>Meta App ID</label>
+              <input type="text" id="cfg_META_APP_ID" placeholder="e.g. 208564..." />
+            </div>
+            <div class="field">
+              <label>Meta App Secret</label>
+              <input type="password" id="cfg_META_APP_SECRET" placeholder="App Secret" />
+            </div>
+            <div class="field">
+              <label>Fresh Explorer Token</label>
+              <input type="password" id="metaShortToken" placeholder="Paste fresh Graph API token" />
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <button class="btn btn-secondary" id="makeMetaPermBtn" onclick="makeMetaPermanent()" style="padding:8px 14px; font-size:12px;">Convert to Permanent Token</button>
+            <span id="metaPermStatus" style="font-size:11.5px; color:var(--muted);"></span>
+          </div>
+        </div>
+
         <div style="font-size:12px; font-weight:700; color:var(--text); margin:10px 0 8px;">X / Twitter Direct Video (Developer Portal Free Tier &mdash; OAuth 1.0a)</div>
         <div class="grid-2">
           <div class="field">
@@ -1556,6 +1579,8 @@
       document.getElementById("cfg_IG_ACCESS_TOKEN").value = currentSettings.IG_ACCESS_TOKEN || "";
       document.getElementById("cfg_FB_PAGE_ID").value = currentSettings.FB_PAGE_ID || "";
       document.getElementById("cfg_FB_PAGE_ACCESS_TOKEN").value = currentSettings.FB_PAGE_ACCESS_TOKEN || "";
+      document.getElementById("cfg_META_APP_ID").value = currentSettings.META_APP_ID || "";
+      document.getElementById("cfg_META_APP_SECRET").value = currentSettings.META_APP_SECRET || "";
       document.getElementById("cfg_X_API_KEY").value = currentSettings.X_API_KEY || "";
       document.getElementById("cfg_X_API_SECRET").value = currentSettings.X_API_SECRET || "";
       document.getElementById("cfg_X_ACCESS_TOKEN").value = currentSettings.X_ACCESS_TOKEN || "";
@@ -1614,6 +1639,49 @@
       toast(`Loaded ${data.channels.length} channel(s) from Postiz!`);
     }
 
+    async function makeMetaPermanent() {
+      const btn = document.getElementById("makeMetaPermBtn");
+      const status = document.getElementById("metaPermStatus");
+      const app_id = document.getElementById("cfg_META_APP_ID").value.trim();
+      const app_secret = document.getElementById("cfg_META_APP_SECRET").value.trim();
+      const short_token = document.getElementById("metaShortToken").value.trim()
+        || document.getElementById("cfg_IG_ACCESS_TOKEN").value.trim()
+        || document.getElementById("cfg_FB_PAGE_ACCESS_TOKEN").value.trim();
+      if (!app_id || !app_secret || !short_token) {
+        toast("Enter Meta App ID, App Secret, and a fresh Explorer token first.");
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Converting...";
+      status.textContent = "";
+      try {
+        const res = await fetch("/api/meta/make-permanent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ app_id, app_secret, short_token }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Conversion failed");
+        if (data.page_id) document.getElementById("cfg_FB_PAGE_ID").value = data.page_id;
+        if (data.fb_token) document.getElementById("cfg_FB_PAGE_ACCESS_TOKEN").value = data.fb_token;
+        if (data.ig_id) document.getElementById("cfg_IG_USER_ID").value = data.ig_id;
+        if (data.ig_token) document.getElementById("cfg_IG_ACCESS_TOKEN").value = data.ig_token;
+        document.getElementById("metaShortToken").value = "";
+        const igTxt = data.ig_permanent ? "IG: Permanent" : "IG: 60 days";
+        status.style.color = "var(--ok)";
+        status.textContent = `Saved! FB Page "${data.page_name}": Never Expires · ${igTxt}`;
+        toast("Meta permanent token saved!");
+        loadHealth();
+      } catch (err) {
+        status.style.color = "var(--err)";
+        status.textContent = err.message;
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Convert to Permanent Token";
+      }
+    }
+
     async function saveSettings() {
       const provider = document.getElementById("cfg_LLM_PROVIDER").value;
       const meta = PROVIDER_KEY_MAP[provider];
@@ -1628,6 +1696,8 @@
         IG_ACCESS_TOKEN: document.getElementById("cfg_IG_ACCESS_TOKEN").value.trim(),
         FB_PAGE_ID: document.getElementById("cfg_FB_PAGE_ID").value.trim(),
         FB_PAGE_ACCESS_TOKEN: document.getElementById("cfg_FB_PAGE_ACCESS_TOKEN").value.trim(),
+        META_APP_ID: document.getElementById("cfg_META_APP_ID").value.trim(),
+        META_APP_SECRET: document.getElementById("cfg_META_APP_SECRET").value.trim(),
         X_API_KEY: document.getElementById("cfg_X_API_KEY").value.trim(),
         X_API_SECRET: document.getElementById("cfg_X_API_SECRET").value.trim(),
         X_ACCESS_TOKEN: document.getElementById("cfg_X_ACCESS_TOKEN").value.trim(),
