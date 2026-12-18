@@ -714,7 +714,10 @@ def api_health() -> dict[str, Any]:
         except Exception:
             postiz_detail = f"Offline ({postiz_url})"
 
-    yt_direct = youtube_uploader.get_channel_info()
+    try:
+        yt_direct = youtube_uploader.get_channel_info()
+    except Exception:
+        yt_direct = {"connected": False, "has_client_secret": True, "channel_title": "Token expired — Reconnect in Settings"}
     yt_id = (cfg.get("POSTIZ_YOUTUBE_INTEGRATION_ID") or "").strip()
 
     return {
